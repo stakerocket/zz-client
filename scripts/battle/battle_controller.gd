@@ -1570,11 +1570,15 @@ func _clear_preview_projectiles() -> void:
 func _apply_map_size_from_state(st: Dictionary) -> void:
 	if grid == null:
 		return
-	var cols := int(st.get("grid_w", st.get("grid", ZZGridView.GRID_COLS)))
-	var rows := int(st.get("grid_h", ZZGridView.GRID_ROWS))
+	if not st.has("grid_w") and not st.has("grid"):
+		return
+	var cols := int(st.get("grid_w", st.get("grid", 0)))
+	var rows := int(st.get("grid_h", 0))
 	# Legacy square payload: only `grid` set.
 	if not st.has("grid_h") and st.has("grid") and not st.has("grid_w"):
 		rows = cols
+	if cols < 1 or rows < 1:
+		return
 	grid.set_map_size(cols, rows)
 
 

@@ -8,10 +8,11 @@ class_name ZZLos
 static var _rules: Dictionary = {}
 static var _item_catalog: Dictionary = {} # { items: [], by_id: {} }
 
-# even col / odd col neighbor deltas — must match server oddqNeighborDirs.
+# even / odd col deltas — must match server oddqNeighborDirs (axial-derived).
+# Wrong RBG copy used to allow hex_distance=2 “neighbors” → path skipped cells.
 const NEIGHBOR_DIRS := [
-	[Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, -1), Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1)],
-	[Vector2i(1, 0), Vector2i(1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(1, 1)],
+	[Vector2i(1, 0), Vector2i(1, -1), Vector2i(0, -1), Vector2i(-1, -1), Vector2i(-1, 0), Vector2i(0, 1)],
+	[Vector2i(1, 1), Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1)],
 ]
 
 

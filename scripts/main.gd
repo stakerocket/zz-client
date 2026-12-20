@@ -1,9 +1,8 @@
 ﻿extends Node
 
-## Fallback zoom bounds until viewport+tex sizes are known (_refresh_ortho_zoom_limits).
-## Default/closest = ground texel≈screen pixel (pan for the rest); wheel zooms out only from there.
-var _ortho_size_min := 8.0
-var _ortho_size_max := 28.0
+## Zoom bounds (both pinned to ORTHO_SIZE_FIXED while wheel zoom is off).
+var _ortho_size_min := 19.6
+var _ortho_size_max := 19.6
 const ZOOM_STEP := 0.08
 const PAN_KEY_SPEED := 18.0 # world units / sec
 ## Classic 2:1 isometric: arctan(0.5) ≈ 26.565° (alt. geometric iso −30°).
@@ -11,8 +10,10 @@ const CAM_PITCH_DEG := -26.565
 ## Yaw 0: map axes align with screen (rectangle). Non-zero yaw turns the field into a diamond.
 const CAM_YAW_DEG := 0.0
 const CAM_HEIGHT := 28.0
-## Max zoom-out: show whole dirt + small void (not postage-stamp further).
-const ORTHO_MAP_FIT_PAD := 1.08
+## Fixed ortho height ≈ old 42×36 “full map” zoom — unit size stays put; grid 72×62
+## tuned for ~1:1 ground with 4K bg on 1440p. No fit-to-entire-map. Wheel zoom off.
+const ORTHO_SIZE_FIXED := 19.6
+const ORTHO_WHEEL_ZOOM := false
 ## Fallback if chat dock rect is not ready yet.
 const CHAT_BOTTOM_FRAC := 0.28
 ## Extra gap above the real chat/players strip so the map does not sit under it.
@@ -149,9 +150,10 @@ func _ensure_environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.11, 0.10, 0.09)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	## Warm but dim — ~20% darker umbra than prior pass.
-	env.ambient_light_color = Color(0.62, 0.54, 0.44)
-	env.ambient_light_energy = 0.16
+	## Wasteland bounce — readable shade without flattening key light.
+	## Tune energy ~0.20–0.32 (higher = flatter umbra).
+	env.ambient_light_color = Color(0.70, 0.60, 0.48)
+	env.ambient_light_energy = 0.26
 	env.fog_enabled = false
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.ssao_enabled = true
@@ -167,8 +169,9 @@ func _ensure_environment() -> void:
 	_battle_world_env.environment = null
 	if has_node("DirectionalLight3D"):
 		var sun: DirectionalLight3D = $DirectionalLight3D
-		sun.light_color = Color(1.0, 0.94, 0.82)
-		sun.light_energy = 1.32
+		## Dust-warm key. Tune energy ~1.0–1.25 (higher = harder glare).
+		sun.light_color = Color(1.0, 0.91, 0.74)
+		sun.light_energy = 1.12
 		sun.shadow_enabled = true
 		sun.shadow_opacity = 1.0
 		sun.shadow_blur = 2.0
@@ -180,15 +183,16 @@ func _ensure_environment() -> void:
 
 
 func _ensure_battle_fill_light() -> void:
-	## Low warm fill — shade stays dark; a bit of dust color, not washout.
+	## Soft opposite bounce for shade readability (no shadows).
 	var fill := get_node_or_null("FillLight3D") as DirectionalLight3D
 	if fill == null:
 		fill = DirectionalLight3D.new()
 		fill.name = "FillLight3D"
 		add_child(fill)
 	fill.rotation_degrees = Vector3(-25, -130, 0)
-	fill.light_color = Color(0.78, 0.68, 0.55)
-	fill.light_energy = 0.16
+	## Tune energy ~0.15–0.28.
+	fill.light_color = Color(0.82, 0.72, 0.58)
+	fill.light_energy = 0.22
 	fill.shadow_enabled = false
 	var rim := get_node_or_null("RimLight3D") as DirectionalLight3D
 	if rim == null:
@@ -196,8 +200,9 @@ func _ensure_battle_fill_light() -> void:
 		rim.name = "RimLight3D"
 		add_child(rim)
 	rim.rotation_degrees = Vector3(-10, 160, 0)
-	rim.light_color = Color(0.95, 0.9, 0.85)
-	rim.light_energy = 0.14
+	## Tune energy ~0.08–0.18 (higher = brighter edge rim).
+	rim.light_color = Color(0.96, 0.92, 0.86)
+	rim.light_energy = 0.12
 	rim.shadow_enabled = false
 
 
@@ -215,7 +220,7 @@ func _set_battle_view_active(active: bool) -> void:
 func _setup_battle_camera() -> void:
 	battle_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_refresh_ortho_zoom_limits()
-	battle_camera.size = _ortho_size_min
+	battle_camera.size = ORTHO_SIZE_FIXED
 	battle_camera.near = 0.05
 	battle_camera.far = 200.0
 	battle_camera.rotation_degrees = Vector3(CAM_PITCH_DEG, CAM_YAW_DEG, 0.0)
@@ -275,20 +280,16 @@ func _on_battle_started() -> void:
 func _on_viewport_size_changed() -> void:
 	if not world.visible or not battle.in_battle:
 		return
-	var was_1to1 := absf(battle_camera.size - _ortho_size_min) < 0.05
 	_refresh_ortho_zoom_limits()
-	if was_1to1:
-		battle_camera.size = _ortho_size_min
-	else:
-		battle_camera.size = clampf(battle_camera.size, _ortho_size_min, _ortho_size_max)
+	battle_camera.size = ORTHO_SIZE_FIXED
 	_clamp_focus()
 	_apply_camera_from_focus()
 
 
 func _fit_camera_to_map() -> void:
-	## Start at texel≈pixel; pan WASD/MMB over the high-detail dirt.
+	## Fixed unit scale (ORTHO_SIZE_FIXED); pan over the map — no fit-to-entire-grid.
 	_refresh_ortho_zoom_limits()
-	battle_camera.size = _ortho_size_min
+	battle_camera.size = ORTHO_SIZE_FIXED
 	var center := grid.map_center()
 	var player := grid.grid_to_world(battle.local_pos.x, battle.local_pos.y)
 	_focus = player.lerp(center, 0.28)
@@ -299,25 +300,9 @@ func _fit_camera_to_map() -> void:
 
 
 func _refresh_ortho_zoom_limits() -> void:
-	## Ortho `size` = visible height in world units along camera up.
-	## 3D draws at real window pixels (canvas_items stretch only scales 2D UI).
-	## Yaw 0 → world X ↔ screen X: px_per_meter = win_h / size.
-	## 1:1: px_per_meter = texels_per_meter → size = win_h * plane_w / tex_w.
-	var win := get_window()
-	var win_size := Vector2(win.size) if win != null else get_viewport().get_visible_rect().size
-	var win_h := maxf(win_size.y, 1.0)
-	var win_w := maxf(win_size.x, 1.0)
-	var plane := grid.ground_plane_size()
-	var tex := grid.ground_texel_size()
-	var tex_w := maxi(tex.x, 1)
-	var plane_w := maxf(plane.x, 0.01)
-	_ortho_size_min = clampf(win_h * plane_w / float(tex_w), 2.0, 64.0)
-	## Farthest: fit full dirt (pitch foreshortens Z on screen).
-	var plane_d := maxf(plane.y, 0.01)
-	var pitch_sin := maxf(absf(sin(deg_to_rad(CAM_PITCH_DEG))), 0.2)
-	var fit_h := plane_d * pitch_sin * ORTHO_MAP_FIT_PAD
-	var fit_w := plane_w * ORTHO_MAP_FIT_PAD * (win_h / win_w)
-	_ortho_size_max = maxf(_ortho_size_min * 1.25, maxf(fit_h, fit_w))
+	## Size is fixed — not derived from map extents (larger grids just pan more).
+	_ortho_size_min = ORTHO_SIZE_FIXED
+	_ortho_size_max = ORTHO_SIZE_FIXED
 
 
 func _ui_to_viewport(ui_pos: Vector2) -> Vector2:
@@ -428,11 +413,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			return
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom(1.0 / (1.0 + ZOOM_STEP))
+			if ORTHO_WHEEL_ZOOM:
+				_zoom(1.0 / (1.0 + ZOOM_STEP))
 			get_viewport().set_input_as_handled()
 			return
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom(1.0 + ZOOM_STEP)
+			if ORTHO_WHEEL_ZOOM:
+				_zoom(1.0 + ZOOM_STEP)
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseMotion and _panning:

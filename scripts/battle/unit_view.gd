@@ -617,10 +617,8 @@ func animate_move_to(world_pos: Vector3, with_sfx: bool = false, stop_at_end: bo
 	is_moving = true
 	if with_sfx:
 		if posture == "run":
-			# Same real-time cadence as walk: one SFX per MOVE_DURATION, not per hex.
-			if _run_foot_hex % 2 == 0:
-				Sfx.play_walk()
-			_run_foot_hex += 1
+			## Run footstep SFX off for now (walk cadence was every other hex).
+			_run_foot_hex = 0
 		else:
 			_run_foot_hex = 0
 			Sfx.play_walk()

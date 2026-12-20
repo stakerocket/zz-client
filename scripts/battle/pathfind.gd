@@ -88,11 +88,17 @@ static func find_path(
 	var path: Array = []
 	var walk := to
 	while walk != from:
+		## Guard: never preview a step onto cover (mesh overhang used to look like this).
+		if walls.has(ZZLos.wall_key(walk.x, walk.y)):
+			return empty
 		path.push_front(walk)
 		var wk := ZZLos.wall_key(walk.x, walk.y)
 		if not came_from.has(wk):
 			return empty
-		walk = came_from[wk]
+		var prev: Vector2i = came_from[wk]
+		if not ZZLos.is_hex_neighbor(prev.x, prev.y, walk.x, walk.y):
+			return empty
+		walk = prev
 
 	var steps := path.size()
 	var total_ap: int

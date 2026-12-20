@@ -2,15 +2,14 @@ extends Node3D
 class_name ZZGridView
 
 ## Rectangular hex map: offset col/row (x/y), flat-top odd-q — same as server (Fallout-style).
-## Size comes from server (`state.grid_w` / `grid_h`); defaults match server constants.
-## 42×36 ≈ square XZ footprint (flat-top) for square battle bg.
+## GRID_* filled only from server `grid_w`/`grid_h` via set_map_size (0 = not ready).
 ## World plane is XZ (y = up).
-static var GRID_COLS := 42 # X / width
-static var GRID_ROWS := 36 # Y / height
+static var GRID_COLS := 0
+static var GRID_ROWS := 0
 const HEX_SIZE := 0.5 # center → vertex; flat-to-flat ≈ √3 m, vertex-to-vertex = 1 m
 const HEX_THICK := 0.08 # only for unit/path pads (no full-map grid)
 const GROUND_TEX_PATH := "res://assets/maps/bg.jpg"
-## Props: block/block_wall 2×1 (wall = 2 stacked), car 6×2. Scale from mesh AABB.
+## Props: block/block_wall 2×1 (wall = 2 stacked), car 5×2. Scale from mesh AABB.
 ## car long=X; block long=Z.
 const HALF_BLOCK_SCENE := preload("res://assets/maps/block.glb")
 const HALF_CAR_SCENE := preload("res://assets/maps/car.glb")
@@ -103,6 +102,8 @@ func grid_to_world(col: int, row: int) -> Vector3:
 
 
 func world_to_grid(world: Vector3) -> Vector2i:
+	if GRID_COLS < 1 or GRID_ROWS < 1:
+		return Vector2i(-1, -1)
 	var flat := Vector2(world.x, world.z)
 	## Flat-top inverse (redblobgames).
 	var q := (2.0 / 3.0 * flat.x) / HEX_SIZE
@@ -142,6 +143,8 @@ func world_to_grid(world: Vector3) -> Vector2i:
 
 func map_xz_bounds() -> Rect2:
 	## Inclusive XZ bounds covering border hex vertices (for camera + picking).
+	if GRID_COLS < 1 or GRID_ROWS < 1:
+		return Rect2()
 	var min_x := INF
 	var max_x := -INF
 	var min_z := INF
@@ -166,21 +169,23 @@ func map_xz_bounds() -> Rect2:
 
 
 static func in_bounds(c: Vector2i) -> bool:
-	return c.x >= 0 and c.y >= 0 and c.x < GRID_COLS and c.y < GRID_ROWS
+	return GRID_COLS > 0 and GRID_ROWS > 0 and c.x >= 0 and c.y >= 0 and c.x < GRID_COLS and c.y < GRID_ROWS
 
 
 func set_map_size(cols: int, rows: int) -> void:
-	## Authoritative size from server battle state (`grid_w` / `grid_h`).
-	var c := maxi(1, cols)
-	var r := maxi(1, rows)
-	if c == GRID_COLS and r == GRID_ROWS and _ground != null and _ground.mesh != null:
+	## Only call with server `grid_w` / `grid_h` (or legacy `grid`).
+	if cols < 1 or rows < 1:
 		return
-	GRID_COLS = c
-	GRID_ROWS = r
+	if cols == GRID_COLS and rows == GRID_ROWS and _ground != null and _ground.mesh != null:
+		return
+	GRID_COLS = cols
+	GRID_ROWS = rows
 	_rebuild_ground_bed()
 
 
 func map_center() -> Vector3:
+	if GRID_COLS < 1 or GRID_ROWS < 1:
+		return Vector3.ZERO
 	var a := grid_to_world(0, 0)
 	var b := grid_to_world(GRID_COLS - 1, GRID_ROWS - 1)
 	return (a + b) * 0.5
@@ -189,6 +194,8 @@ func map_center() -> Vector3:
 func map_extents() -> Vector3:
 	## Half-size of map AABB on XZ (y unused).
 	var half := Vector3.ZERO
+	if GRID_COLS < 1 or GRID_ROWS < 1:
+		return half
 	var min_x := INF
 	var max_x := -INF
 	var min_z := INF
@@ -333,9 +340,25 @@ func _aabb_view_depth_min(ab: AABB, origin: Vector3, view: Vector3) -> float:
 	return mn
 
 
+func _aabb_view_depth_max(ab: AABB, origin: Vector3, view: Vector3) -> float:
+	var mx := -INF
+	for i in 8:
+		var d: float = (ab.get_endpoint(i) - origin).dot(view)
+		if d > mx:
+			mx = d
+	return mx
+
+
+func _xz_in_aabb(ab: AABB, p: Vector3, pad: float) -> bool:
+	return (
+		p.x >= ab.position.x - pad and p.x <= ab.end.x + pad
+		and p.z >= ab.position.z - pad and p.z <= ab.end.z + pad
+	)
+
+
 func update_occlusion_fade(cam: Camera3D, unit_feet: Array) -> void:
-	## Fade when some part of the prop is closer to the camera than the unit and the
-	## view-ray hits it. (Requiring the whole fat car AABB in front never fired.)
+	## Fade only when the unit is clearly behind the prop (view blocked).
+	## Standing in/beside a fat car AABB used to false-trigger (near bumper < unit depth).
 	if _wall_mesh_cache.is_empty():
 		return
 	if _obstacle_clear_on or cam == null:
@@ -364,16 +387,21 @@ func update_occlusion_fade(cam: Camera3D, unit_feet: Array) -> void:
 				var mesh_i := mi as MeshInstance3D
 				if mesh_i.mesh == null:
 					continue
-				var ab: AABB = mesh_i.global_transform * mesh_i.mesh.get_aabb()
+				var ab_full: AABB = mesh_i.global_transform * mesh_i.mesh.get_aabb()
+				## Standing on/inside the prop footprint → not “behind”, don’t ghost.
+				if _xz_in_aabb(ab_full, feet, 0.35):
+					continue
 				## Shrink fat GLB padding so side-grazing doesn't count as cover.
-				var c := ab.get_center()
-				var half := ab.size * 0.38
-				ab = AABB(c - half, half * 2.0)
+				var c := ab_full.get_center()
+				var half := ab_full.size * 0.38
+				var ab := AABB(c - half, half * 2.0)
 				if not ab.intersects_segment(from, sample):
 					continue
-				## Unit in front of entire prop → skip; else something blocks the view.
 				var prop_near := _aabb_view_depth_min(ab, cam_pos, view)
-				if prop_near < unit_d - 0.12:
+				var prop_far := _aabb_view_depth_max(ab, cam_pos, view)
+				var prop_mid := (prop_near + prop_far) * 0.5
+				## Need prop in front of unit AND unit behind prop center (not just beside).
+				if prop_near < unit_d - 0.12 and unit_d > prop_mid + 0.2:
 					occlude[mi] = true
 	for mi2 in _wall_mesh_cache:
 		if not is_instance_valid(mi2):
@@ -727,11 +755,21 @@ func _rebuild_walls() -> void:
 		var want := _prop_kind_footprint(k)
 		var cells: Array = prop_cells[kind]
 		for cluster in _cluster_prop_cells(cells):
-			## Split merged neighbors into exact kind rects (2×1 / 6×2) so mesh ↔ black hexes match.
+			## Split merged neighbors into exact kind rects (2×1 / 5×2) so mesh ↔ black hexes match.
+			var covered: Dictionary = {}
 			for rect in _extract_kind_rects(cluster, want.x, want.y):
+				for rc in rect:
+					var rcell: Vector2i = rc
+					covered[ZZLos.wall_key(rcell.x, rcell.y)] = true
 				var prop := _spawn_prop_cluster(k, rect)
 				if prop != null:
 					_walls_root.add_child(prop)
+			## Cells that still block pathfind but got no mesh → visible pad (no “ghost walls”).
+			for raw in cluster:
+				var cell: Vector2i = raw
+				if covered.has(ZZLos.wall_key(cell.x, cell.y)):
+					continue
+				_walls_root.add_child(_spawn_blocker_pad(cell))
 	_cache_wall_meshes()
 
 
@@ -844,6 +882,17 @@ func _make_wall_node(_kind: String, _col: int = 0, _row: int = 0) -> Node3D:
 	return root
 
 
+func _spawn_blocker_pad(pc: Vector2i) -> MeshInstance3D:
+	## Flat dark hex on wall cells that have no prop mesh (extract leftover).
+	var mi := MeshInstance3D.new()
+	mi.mesh = _hex_wash_mesh
+	mi.material_override = _mat_block if _mat_block != null else _make_wash_mat(Color(0.06, 0.05, 0.05, 0.75))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var c := grid_to_world(pc.x, pc.y)
+	mi.position = Vector3(c.x, 0.0, c.z)
+	return mi
+
+
 func _cluster_prop_cells(cells: Array) -> Array:
 	## Connected components (one server rect → one mesh).
 	var pending: Dictionary = {}
@@ -878,14 +927,17 @@ const _AXIAL_STEPS: Array[Vector2i] = [
 ]
 ## Invariant: prop mesh must stay inside its occupied hexes — never spill onto empty neighbors.
 ## Scale target = footprint flats * this factor (< 1 leaves a margin at the hex border).
-const PROP_FIT := 0.92
+## Blocks/block_wall: ~30% smaller than prior 0.92.
+const PROP_FIT := 0.64
+## Cars: rectangular GLB in a hex parallelogram — keep mesh on blocked cells.
+const PROP_FIT_CAR := 0.85 ## +10% vs 0.77
 ## block_wall: upper block sinks this fraction of AABB height so it rests on concrete, not rebar hooks.
 const BLOCK_STACK_NEST := 0.30
 
 
 func _prop_kind_footprint(kind: String) -> Vector2i:
 	if kind == "car":
-		return Vector2i(6, 2)
+		return Vector2i(5, 2) # same as server; mesh scale uses this × hex_span × PROP_FIT_CAR
 	return Vector2i(2, 1) # block / block_wall / half
 
 
@@ -990,7 +1042,7 @@ func _extract_kind_rects(cluster: Array, want_len: int, want_wid: int) -> Array:
 			if found:
 				break
 		if not found:
-			## Leftover cells that aren't a full kind rect — drop (avoid wrong-size mesh).
+			## Leftover cells remain in `_walls` (still block pathfind). Caller marks them.
 			break
 	return rects
 
@@ -1040,8 +1092,9 @@ func _spawn_prop_cluster(kind: String, cluster: Array) -> Node3D:
 	mid /= float(cluster.size())
 	mid.y = 0.0
 	var step_l := _prop_long_step(axials, want_len, want_wid)
-	var hex_span := HEX_SIZE * sqrt(3.0) * PROP_FIT
-	## Size locked to kind (car 6×2 / block 2×1). Cluster only picks facing.
+	var fit := PROP_FIT_CAR if use_car else PROP_FIT
+	## One flat-to-flat step × fit; mesh box = want_len × want_wid of those steps.
+	var hex_span := HEX_SIZE * sqrt(3.0) * fit
 	var len_span := float(want_len) * hex_span
 	var wid_span := float(want_wid) * hex_span
 	var o0 := ZZLos.axial_to_offset(0, 0)
