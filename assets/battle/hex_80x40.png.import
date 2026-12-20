@@ -2,24 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bk55kyeofaaqg"
-path.s3tc="res://.godot/imported/car_rusty_vintage_car_3d_model_Clone1_basecolor.jpg-11dd35eab1a4ce18ad2aa4edfa82421c.s3tc.ctex"
+uid="uid://bqoi11g56fh2i"
+path="res://.godot/imported/hex_80x40.png-ffe33ef67525ba06533bdc8efb26d175.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
-}
-generator_parameters={
-"md5": "f065fb21fd175ef35f631f4da74fb7bd"
+"vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/maps/car_rusty_vintage_car_3d_model_Clone1_basecolor.jpg"
-dest_files=["res://.godot/imported/car_rusty_vintage_car_3d_model_Clone1_basecolor.jpg-11dd35eab1a4ce18ad2aa4edfa82421c.s3tc.ctex"]
+source_file="res://assets/battle/hex_80x40.png"
+dest_files=["res://.godot/imported/hex_80x40.png-ffe33ef67525ba06533bdc8efb26d175.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -27,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
@@ -41,4 +37,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

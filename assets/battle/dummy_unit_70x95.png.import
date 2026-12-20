@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cp4i21xrgo746"
-path="res://.godot/imported/concrete_block_desert_iso.jpg-1ffc7857314d7ef36e10ea6b791474d5.ctex"
+uid="uid://bj6p5vdaawtvo"
+path="res://.godot/imported/dummy_unit_70x95.png-fb301cf04ef0027c9624c1f96bded028.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/props/concrete_block_desert_iso.jpg"
-dest_files=["res://.godot/imported/concrete_block_desert_iso.jpg-1ffc7857314d7ef36e10ea6b791474d5.ctex"]
+source_file="res://assets/battle/dummy_unit_70x95.png"
+dest_files=["res://.godot/imported/dummy_unit_70x95.png-fb301cf04ef0027c9624c1f96bded028.ctex"]
 
 [params]
 

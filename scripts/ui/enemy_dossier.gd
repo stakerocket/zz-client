@@ -54,7 +54,7 @@ var _stat_labels: Dictionary = {}
 var _preview_host: Control
 var _preview_rect: TextureRect
 var _preview_vp: SubViewport
-var _preview_pivot: Node3D
+var _preview_pivot: Node2D
 var _preview_unit: ZZUnitView
 var _armor_icon: TextureRect
 var _primary_icon: TextureRect
@@ -170,11 +170,10 @@ func _build() -> void:
 
 	_preview_vp = SubViewport.new()
 	_preview_vp.name = "DossierPreviewVP"
-	_preview_vp.own_world_3d = true
+	_preview_vp.own_world_3d = false
 	_preview_vp.transparent_bg = false
 	_preview_vp.handle_input_locally = false
 	_preview_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	_preview_vp.msaa_3d = Viewport.MSAA_4X
 	_preview_vp.size = PREVIEW_RT
 	add_child(_preview_vp)
 
@@ -214,67 +213,25 @@ func _ensure_preview() -> void:
 		c.queue_free()
 	_preview_pivot = null
 	_preview_unit = null
-	var world := Node3D.new()
+	var world := Node2D.new()
 	_preview_vp.add_child(world)
-	var env_node := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.02, 0.022, 0.028, 1.0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.48, 0.50, 0.56)
-	env.ambient_light_energy = 0.38
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env_node.environment = env
-	world.add_child(env_node)
-	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-42, 28, 0)
-	key.light_color = Color(1.0, 0.97, 0.92)
-	key.light_energy = 1.05
-	key.shadow_enabled = false
-	world.add_child(key)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-18, -40, 0)
-	fill.light_color = Color(0.72, 0.78, 0.92)
-	fill.light_energy = 0.48
-	fill.shadow_enabled = false
-	world.add_child(fill)
-	_preview_pivot = Node3D.new()
+	var bg := ColorRect.new()
+	bg.color = Color(0.02, 0.022, 0.028, 1.0)
+	bg.size = Vector2(PREVIEW_RT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	world.add_child(bg)
+	_preview_pivot = Node2D.new()
 	_preview_pivot.name = "PreviewPivot"
-	_preview_pivot.position = Vector3(0.0, PREVIEW_PIVOT_Y, 0.0)
-	_preview_pivot.rotation_degrees = Vector3(0, 18, 0)
+	_preview_pivot.position = Vector2(float(PREVIEW_RT.x) * 0.5, float(PREVIEW_RT.y) * 0.82)
 	world.add_child(_preview_pivot)
-	_preview_pivot.add_child(_make_preview_platform())
 	_preview_unit = ZZUnitView.new()
 	_preview_pivot.add_child(_preview_unit)
-	_preview_unit.position = Vector3(0.0, PREVIEW_PLATFORM_H - PREVIEW_UNIT_SINK, 0.0)
+	_preview_unit.position = Vector2.ZERO
+	_preview_unit.scale = Vector2(2.4, 2.4)
 	_preview_unit.setup("dossier_preview", "—", Color(0.55, 0.5, 0.42))
 	var ui := _preview_unit.get_node_or_null("UnitUI")
 	if ui != null:
 		ui.visible = false
-	var cam := Camera3D.new()
-	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
-	cam.fov = 30.0
-	cam.position = Vector3(0.0, 1.35, 5.6)
-	cam.current = true
-	world.add_child(cam)
-	cam.look_at(Vector3(0.0, 1.45, 0.0), Vector3.UP)
-
-
-func _make_preview_platform() -> Node3D:
-	var root := Node3D.new()
-	root.name = "Pedestal"
-	var body := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(PREVIEW_PLATFORM_SIDE, PREVIEW_PLATFORM_H, PREVIEW_PLATFORM_SIDE)
-	body.mesh = box
-	body.position = Vector3(0.0, PREVIEW_PLATFORM_H * 0.5, 0.0)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.10, 0.105, 0.12)
-	mat.metallic = 0.45
-	mat.roughness = 0.72
-	body.material_override = mat
-	root.add_child(body)
-	return root
 
 
 func _fill(pd: Dictionary) -> void:

@@ -31,18 +31,19 @@ signal input_lock_changed(locked: bool)
 signal history_changed(lines: Array)
 signal battle_started
 signal battle_ended(winner_id: String)
-signal room_players_changed(nicks: Array)
+signal room_players_changed(nicks: Array, matches: Array)
 signal chat_received(nick: String, text: String, channel: String)
 signal queue_left
 signal rules_changed
 signal inventory_state_received(data: Dictionary)
 signal battle_inventory_opened(data: Dictionary)
-## Enemy hover dossier: payload {player, world_pos: Vector3, shooter_world_pos: Vector3} or {}.
+## Enemy hover dossier: payload {player, world_pos: Vector2, shooter_world_pos: Vector2} or {}.
 signal enemy_dossier_changed(payload: Dictionary)
 
 var ws: ZZWSClient
 var grid: ZZGridView
-var units_root: Node3D
+var units_root: Node2D
+var fx_root: Node2D
 
 var local_nick: String = ""
 var your_id: String = ""
@@ -111,10 +112,11 @@ var _colors := [
 ]
 
 
-func setup(ws_client: ZZWSClient, grid_view: ZZGridView, units: Node3D) -> void:
+func setup(ws_client: ZZWSClient, grid_view: ZZGridView, units: Node2D, fx: Node2D = null) -> void:
 	ws = ws_client
 	grid = grid_view
 	units_root = units
+	fx_root = fx
 	ws.message_received.connect(_on_message)
 	grid.tile_clicked.connect(_on_tile_clicked)
 	grid.tile_hovered.connect(_on_tile_hovered)
@@ -123,7 +125,7 @@ func setup(ws_client: ZZWSClient, grid_view: ZZGridView, units: Node3D) -> void:
 
 func set_local_nick(nick: String) -> void:
 	local_nick = nick
-	room_players_changed.emit([local_nick])
+	room_players_changed.emit([local_nick], [])
 
 
 func _ensure_ws() -> bool:
@@ -726,9 +728,7 @@ func _commit_end_turn() -> void:
 
 
 func _process(delta: float) -> void:
-	if in_battle:
-		_refresh_prop_occlusion()
-	else:
+	if not in_battle:
 		_set_range_overlay(false)
 		_set_obstacle_clear(false)
 		return
@@ -766,7 +766,7 @@ func _on_message(data: Dictionary) -> void:
 			_apply_combat_rules(data.get("rules", {}))
 			ZZLos.apply_item_catalog(data.get("item_catalog", {}))
 			rules_changed.emit()
-			room_players_changed.emit(data.get("players", []))
+			room_players_changed.emit(_as_array(data.get("players", [])), _as_array(data.get("matches", [])))
 			if _join_waiting:
 				_join_ok = true
 				_join_waiting = false
@@ -831,7 +831,6 @@ func _run_resolve(item: Dictionary) -> void:
 	)
 	if sync_only:
 		_apply_state(data.get("state", {}), false, false)
-		_emit_room_nicks_from_state(data.get("state", {}))
 		_playing_events = false
 		## Reach was skipped while _playing_events; restore if still planning.
 		_refresh_reach_preview()
@@ -865,7 +864,6 @@ func _apply_battle_start(data: Dictionary) -> void:
 	_playing_events = false
 	_apply_combat_rules(data.get("rules", {}))
 	_apply_state(data.get("state", {}), true, true)
-	_emit_room_nicks_from_state(data.get("state", {}))
 	_start_deadline()
 	_set_locked(false)
 	battle_started.emit()
@@ -1365,7 +1363,7 @@ func _play_shoot_event(e: Dictionary) -> void:
 	var actor: ZZUnitView = unit_nodes.get(actor_id)
 	if actor == null or not is_instance_valid(actor):
 		return
-	var impact := grid.grid_to_world(int(e.get("to_x", 0)), int(e.get("to_y", 0))) + Vector3(0, 1.4, 0)
+	var impact := grid.grid_to_world(int(e.get("to_x", 0)), int(e.get("to_y", 0))) + Vector2(0, -ZZUnitView.CAPSULE_HEIGHT * 0.55)
 	var hit_wall := bool(e.get("hit_wall", false))
 	actor.face_world(impact)
 	# Fire pose + bolt slightly overlap for snappier feedback.
@@ -1427,8 +1425,8 @@ func _play_shoot_event(e: Dictionary) -> void:
 		hp_changed.emit(local_hp)
 
 
-func _unit_muzzle(uv: ZZUnitView) -> Vector3:
-	return uv.global_position + Vector3(0, ZZUnitView.CAPSULE_HEIGHT * 0.62, 0)
+func _unit_muzzle(uv: ZZUnitView) -> Vector2:
+	return uv.global_position + Vector2(0, -ZZUnitView.CAPSULE_HEIGHT * 0.62)
 
 
 func _pick_unit_cell_at_screen(screen_pos: Vector2) -> Vector2i:
@@ -1442,42 +1440,37 @@ func _pick_unit_cell_at_screen(screen_pos: Vector2) -> Vector2i:
 
 
 func _unit_id_at_screen(screen_pos: Vector2) -> String:
-	var cam := get_viewport().get_camera_3d()
-	if cam == null:
+	if grid == null:
 		return ""
-	var origin := cam.project_ray_origin(screen_pos)
-	var dir := cam.project_ray_normal(screen_pos)
-	if dir.length_squared() < 0.0001:
-		return ""
-	dir = dir.normalized()
+	var world := grid.screen_to_ground(screen_pos)
 	var best_id := ""
-	var best_t := INF
-	var pick_r := ZZGridView.HEX_SIZE * 0.9
+	var best_d := INF
+	var pick_r := ZZGridView.HEX_TILE_W * 0.45
 	var pick_h := ZZUnitView.CAPSULE_HEIGHT * 0.85
 	for pid in unit_nodes.keys():
 		var uv: ZZUnitView = unit_nodes[pid]
 		if uv == null or not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
 			continue
-		var t := _ray_hit_unit_t(origin, dir, uv.global_position, pick_h, pick_r)
-		if t >= 0.0 and t < best_t:
-			best_t = t
+		var d := _point_hit_unit(world, uv.global_position, pick_h, pick_r)
+		if d >= 0.0 and d < best_d:
+			best_d = d
 			best_id = str(pid)
 	return best_id
 
 
-func _ray_hit_unit_t(origin: Vector3, dir: Vector3, feet: Vector3, height: float, radius: float) -> float:
-	# Closest approach between camera ray and vertical unit axis.
-	var axis_b := feet + Vector3(0, maxf(height, 0.5), 0)
-	var ray_b := origin + dir * 250.0
-	var pts := Geometry3D.get_closest_points_between_segments(origin, ray_b, feet, axis_b)
-	if pts.size() < 2:
+func _point_hit_unit(world: Vector2, feet: Vector2, height: float, radius: float) -> float:
+	## Closest point on the unit body segment (feet → head, Y up on screen is −Y).
+	var head := feet + Vector2(0, -maxf(height, 8.0))
+	var ab := head - feet
+	var t := 0.0
+	var denom := ab.length_squared()
+	if denom > 0.0001:
+		t = clampf((world - feet).dot(ab) / denom, 0.0, 1.0)
+	var closest := feet + ab * t
+	var dist := world.distance_to(closest)
+	if dist > radius:
 		return -1.0
-	if pts[0].distance_to(pts[1]) > radius:
-		return -1.0
-	var t := (pts[0] - origin).dot(dir)
-	if t < 0.0:
-		return -1.0
-	return t
+	return dist
 
 
 func _is_death_front_blocked(pid: String, uv: ZZUnitView) -> bool:
@@ -1485,7 +1478,7 @@ func _is_death_front_blocked(pid: String, uv: ZZUnitView) -> bool:
 		return false
 	var pd: Dictionary = players.get(pid, {})
 	var cell := Vector2i(int(pd.get("x", 0)), int(pd.get("y", 0)))
-	var facing := uv.facing_forward_xz()
+	var facing := uv.facing_forward()
 	var origin := grid.grid_to_world(cell.x, cell.y)
 	var best_n := Vector2i(-1, -1)
 	var best_dot := -INF
@@ -1494,7 +1487,6 @@ func _is_death_front_blocked(pid: String, uv: ZZUnitView) -> bool:
 		if nb.x < 0 or nb.y < 0 or nb.x >= ZZGridView.GRID_COLS or nb.y >= ZZGridView.GRID_ROWS:
 			continue
 		var delta := grid.grid_to_world(nb.x, nb.y) - origin
-		delta.y = 0.0
 		if delta.length_squared() < 0.0001:
 			continue
 		var d := delta.normalized().dot(facing)
@@ -1507,19 +1499,15 @@ func _is_death_front_blocked(pid: String, uv: ZZUnitView) -> bool:
 	return grid.has_wall(best_n.x, best_n.y)
 
 
-func _fly_projectile(from: Vector3, to: Vector3, tint: Color, preview: bool = false) -> void:
-	var bolt: Node3D = ProjectileBoltScript.new()
+func _fly_projectile(from: Vector2, to: Vector2, tint: Color, preview: bool = false) -> void:
+	var bolt: Node2D = ProjectileBoltScript.new()
 	bolt.set_meta("zz_preview", preview)
 	bolt.set("tint", tint.lightened(0.35))
-	units_root.add_child(bolt)
+	_fx_parent().add_child(bolt)
 	var start := from
 	var end := to
-	if end.y < 0.3:
-		end.y = 1.0
-	if start.y < 0.3:
-		start.y = 1.1
 	bolt.global_position = start
-	var tw := units_root.create_tween()
+	var tw := _fx_parent().create_tween()
 	tw.tween_property(bolt, "global_position", end, PROJECTILE_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	await tw.finished
 	if is_instance_valid(bolt):
@@ -1533,11 +1521,11 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 		return
 	if not is_instance_valid(actor) or not is_instance_valid(target):
 		return
-	var impact: Vector3
+	var impact: Vector2
 	var hit_wall := bool(outcome.get("blocked", false))
 	if hit_wall:
 		var wc: Vector2i = outcome.get("wall", Vector2i.ZERO)
-		impact = grid.grid_to_world(wc.x, wc.y) + Vector3(0, 1.0, 0)
+		impact = grid.grid_to_world(wc.x, wc.y) + Vector2(0, -ZZGridView.HEX_TILE_H * 0.4)
 	else:
 		impact = _unit_muzzle(target)
 	actor.face_world(impact)
@@ -1551,20 +1539,30 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 		await target.flash_hit()
 
 
-func _wall_burst_at(world_pos: Vector3) -> void:
-	var fx: Node3D = WallBurstScript.new()
+func _wall_burst_at(world_pos: Vector2) -> void:
+	var fx: Node2D = WallBurstScript.new()
 	fx.set_meta("zz_preview", true)
-	units_root.add_child(fx)
+	_fx_parent().add_child(fx)
 	fx.global_position = world_pos
 	await fx.run()
 
 
+func _fx_parent() -> Node2D:
+	if fx_root != null:
+		return fx_root
+	return units_root
+
+
 func _clear_preview_projectiles() -> void:
-	if units_root == null:
-		return
-	for child in units_root.get_children():
-		if child.has_meta("zz_preview") and bool(child.get_meta("zz_preview")):
-			child.queue_free()
+	var roots: Array = []
+	if units_root != null:
+		roots.append(units_root)
+	if fx_root != null and fx_root != units_root:
+		roots.append(fx_root)
+	for root in roots:
+		for child in (root as Node).get_children():
+			if child.has_meta("zz_preview") and bool(child.get_meta("zz_preview")):
+				child.queue_free()
 
 
 func _apply_map_size_from_state(st: Dictionary) -> void:
@@ -1715,16 +1713,6 @@ func _ensure_unit(pid: String, nick: String, idx: int) -> void:
 	unit_nodes[pid] = uv
 
 
-func _emit_room_nicks_from_state(state: Variant) -> void:
-	if typeof(state) != TYPE_DICTIONARY:
-		return
-	var nicks: Array = []
-	for p in state.get("players", []):
-		if typeof(p) == TYPE_DICTIONARY:
-			nicks.append(str(p.get("nick", "?")))
-	room_players_changed.emit(nicks)
-
-
 func _start_deadline() -> void:
 	_end_turn_sent = false
 	_deadline_left = float(turn_deadline_ms) / 1000.0
@@ -1782,8 +1770,8 @@ func _enemy_id_at(g: Vector2i) -> String:
 	return ""
 
 
-func _dossier_anchor(uv: ZZUnitView) -> Vector3:
-	return uv.global_position + Vector3(0, ZZUnitView.CAPSULE_HEIGHT * 0.55, 0)
+func _dossier_anchor(uv: ZZUnitView) -> Vector2:
+	return uv.global_position + Vector2(0, -ZZUnitView.CAPSULE_HEIGHT * 0.55)
 
 
 func _try_show_enemy_dossier(g: Vector2i) -> bool:
@@ -1917,19 +1905,6 @@ func _refresh_reach_preview() -> void:
 func _is_text_input_focused() -> bool:
 	var fo := get_viewport().gui_get_focus_owner()
 	return fo is LineEdit or fo is TextEdit
-
-
-func _refresh_prop_occlusion() -> void:
-	if grid == null:
-		return
-	var cam := get_viewport().get_camera_3d()
-	var feet: Array = []
-	for pid in unit_nodes.keys():
-		var uv: ZZUnitView = unit_nodes[pid]
-		if uv == null or not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
-			continue
-		feet.append(uv.global_position)
-	grid.update_occlusion_fade(cam, feet)
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -1,18 +1,22 @@
-extends Node3D
+extends Node2D
 class_name ZZGridView
 
 ## Rectangular hex map: offset col/row (x/y), flat-top odd-q — same as server (Fallout-style).
 ## GRID_* filled only from server `grid_w`/`grid_h` via set_map_size (0 = not ready).
-## World plane is XZ (y = up).
+## World plane is XY (Y down).
 static var GRID_COLS := 0
 static var GRID_ROWS := 0
-const HEX_SIZE := 0.5 # center → vertex; flat-to-flat ≈ √3 m, vertex-to-vertex = 1 m
-const HEX_THICK := 0.08 # only for unit/path pads (no full-map grid)
+const HEX_SIZE := 40.0 ## center → vertex, pixels (pre-squash)
+## Dimetric 2:1: hex bbox width = 2 × height (Fallout-style ground).
+const DIMETRIC_Y_SCALE := 0.57735026919 ## 1/√3 — same as ZZBattleCameraRig
+const HEX_TILE_W := HEX_SIZE * 2.0
+const HEX_TILE_H := HEX_TILE_W / 2.0
 const GROUND_TEX_PATH := "res://assets/maps/bg.jpg"
-## Props: block/block_wall 2×1 (wall = 2 stacked), car 5×2. Scale from mesh AABB.
-## car long=X; block long=Z.
-const HALF_BLOCK_SCENE := preload("res://assets/maps/block.glb")
-const HALF_CAR_SCENE := preload("res://assets/maps/car.glb")
+const HEX_TEX_PATH := "res://assets/battle/hex_80x40.png"
+const COVER_LOW_TEX_PATH := "res://assets/battle/cover_low_80x50.png"
+const COVER_HIGH_TEX_PATH := "res://assets/battle/cover_high_80x110.png"
+## Editor / runtime snap guidance: half of the 80×40 dimetric tile.
+const SNAP_PX := Vector2(40.0, 20.0)
 
 signal tile_clicked(grid_pos: Vector2i)
 signal tile_hovered(grid_pos: Vector2i)
@@ -28,90 +32,221 @@ var _range_cells: Array = [] # Vector2i weapon range wash
 var _hover_cell: Vector2i = Vector2i(-1, -1)
 var _last_hover_emit: Vector2i = Vector2i(-999, -999)
 
-var _floor_mm: MultiMeshInstance3D
-var _overlay_mm: MultiMeshInstance3D
-var _walls_root: Node3D
-var _ground: MeshInstance3D
-var _path_label: Label3D
-var _mat_path_ok: StandardMaterial3D
-var _mat_reach: StandardMaterial3D
-var _mat_range: StandardMaterial3D
-var _mat_hl: StandardMaterial3D
-var _mat_block: StandardMaterial3D ## Space clear-mode: blocked hexes
-var _mat_own_outline: StandardMaterial3D
-var _mat_enemy_outline: StandardMaterial3D
-var _mat_ground: StandardMaterial3D
-var _hex_wash_mesh: ArrayMesh ## flat top — path / reach / range / highlight
-var _hex_outline_mesh: ArrayMesh
+var _overlay_root: Node2D
+var _props_root: Node2D
+var _ground: Sprite2D
+var _path_label: Label
+var _ground_layer: Node2D
+var _shadows_layer: Node2D
+var _hex_overlay: Node2D
+var _entities: Node2D
+var _fx_layer: Node2D
+var _hex_floor: Node2D
+var _void_mask: Node2D
+var _mask_top: Polygon2D
+var _mask_bottom: Polygon2D
+var _mask_left: Polygon2D
+var _mask_right: Polygon2D
+var _col_path := Color(0.55, 0.78, 0.42, 0.28)
+var _col_range := Color(0.85, 0.45, 0.38, 0.16)
+var _col_hl := Color(0.55, 0.78, 0.40, 0.34)
+var _col_block := Color(0.06, 0.05, 0.05, 0.62)
+var _col_own_outline := Color(0.35, 0.78, 1.0, 1.0)
+var _col_enemy_outline := Color(0.95, 0.28, 0.22, 1.0)
+var _hex_wash_pts: PackedVector2Array
+var _hex_outline_outer: PackedVector2Array
+var _hex_outline_inner: PackedVector2Array
 var _built := false
 var _obstacle_clear_on := false ## Space: hide props, dark wash on wall cells
-## MeshInstances under walls — faded when they occlude a unit from the camera.
-var _wall_mesh_cache: Array = [] # MeshInstance3D
-const OCCLUSION_FADE := 0.72 ## GeometryInstance3D.transparency when blocking a unit
-const CAPSULE_HEIGHT_REF := 1.80 ## matches ZZUnitView height for occlusion rays
 var _own_cell: Vector2i = Vector2i(-1, -1)
 var _enemy_cells: Array = [] # Vector2i
-var _outlines_root: Node3D
+var _outlines_root: Node2D
 ## Optional: screen → unit hex (so aim works on torso/head, not only feet).
 var unit_cell_pick: Callable
 
+const PROP_FIT := 0.64
+const PROP_FIT_CAR := 0.85
+
 
 func _ready() -> void:
-	_build_materials()
-	## 0.95 leaves a thin seam between washes (1.0 = flush, 1.01 killed gaps).
-	## Wash Y must clear DirtBed (y=0) enough for ortho depth — 0.02 Z-fought → shattered hexes.
 	const HEX_OVERLAY_R := HEX_SIZE * 0.95
 	const HEX_OUTLINE_R := HEX_SIZE * 0.94
-	_hex_wash_mesh = _make_hex_top(HEX_OVERLAY_R, 0.07)
-	_hex_outline_mesh = _make_hex_outline_mesh(HEX_OUTLINE_R, 0.075)
-	_ground = MeshInstance3D.new()
+	_hex_wash_pts = _hex_ring(HEX_OVERLAY_R)
+	_hex_outline_outer = _hex_ring(HEX_OUTLINE_R)
+	_hex_outline_inner = _hex_ring(HEX_OUTLINE_R * 0.88)
+	_ensure_arena_layers()
+	_ensure_void_mask()
+	_ground = Sprite2D.new()
 	_ground.name = "DirtBed"
-	_ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_ground)
-	# Full hex grid disabled — pads only under units / path preview.
-	_floor_mm = MultiMeshInstance3D.new()
-	_floor_mm.name = "Floor"
-	_floor_mm.visible = false
-	add_child(_floor_mm)
-	_overlay_mm = MultiMeshInstance3D.new()
-	_overlay_mm.name = "Overlay"
-	add_child(_overlay_mm)
-	_outlines_root = Node3D.new()
+	_ground.centered = true
+	_ground.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_ground_layer.add_child(_ground)
+	_hex_floor = Node2D.new()
+	_hex_floor.name = "HexFloor"
+	_ground_layer.add_child(_hex_floor)
+	_overlay_root = Node2D.new()
+	_overlay_root.name = "Overlay"
+	_hex_overlay.add_child(_overlay_root)
+	_outlines_root = Node2D.new()
 	_outlines_root.name = "UnitOutlines"
-	add_child(_outlines_root)
-	_walls_root = Node3D.new()
-	_walls_root.name = "Walls"
-	add_child(_walls_root)
-	_path_label = Label3D.new()
-	_path_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_path_label.font_size = 48
-	_path_label.outline_size = 8
-	_path_label.position = Vector3(0, 0.35, 0)
+	_hex_overlay.add_child(_outlines_root)
+	## Direct children of EntitiesYSort so units and standing cover share one Y-sort.
+	_props_root = _entities
+	_path_label = Label.new()
+	_path_label.add_theme_font_size_override("font_size", 16)
+	_path_label.add_theme_color_override("font_outline_color", Color(0.05, 0.08, 0.04, 0.9))
+	_path_label.add_theme_constant_override("outline_size", 4)
 	_path_label.visible = false
-	add_child(_path_label)
+	_path_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx_layer.add_child(_path_label)
 	_rebuild_floor()
 	_built = true
 
 
-func grid_to_world(col: int, row: int) -> Vector3:
-	## Flat-top odd-q: odd columns shoved down (+Z).
+func _ensure_arena_layers() -> void:
+	add_to_group("combat_arena")
+	y_sort_enabled = false
+	_ground_layer = _ensure_layer("GroundLayer", false)
+	_shadows_layer = _ensure_layer("ShadowsLayer", false)
+	_hex_overlay = _ensure_layer("HexOverlay", false)
+	_entities = _ensure_layer("EntitiesYSort", true)
+	_fx_layer = _ensure_layer("FXLayer", false)
+	move_child(_ground_layer, 0)
+	move_child(_shadows_layer, 1)
+	move_child(_hex_overlay, 2)
+	move_child(_entities, 3)
+	move_child(_fx_layer, 4)
+	var units_node := get_node_or_null("Units") as Node2D
+	if units_node == null:
+		units_node = get_node_or_null("EntitiesYSort/Units") as Node2D
+	if units_node != null and units_node.get_parent() != _entities:
+		units_node.reparent(_entities)
+	var props_node := get_node_or_null("Props") as Node2D
+	if props_node != null and props_node.get_parent() != _entities:
+		props_node.reparent(_entities)
+
+
+func _ensure_layer(layer_name: String, ysort: bool) -> Node2D:
+	var layer := get_node_or_null(layer_name) as Node2D
+	if layer == null:
+		layer = Node2D.new()
+		layer.name = layer_name
+		add_child(layer)
+	layer.y_sort_enabled = ysort
+	return layer
+
+
+func _ensure_void_mask() -> void:
+	if _ground_layer == null:
+		return
+	_void_mask = _ground_layer.get_node_or_null("TopVoidMask") as Node2D
+	if _void_mask == null:
+		_void_mask = Node2D.new()
+		_void_mask.name = "TopVoidMask"
+		_ground_layer.add_child(_void_mask)
+	_ground_layer.move_child(_void_mask, 0)
+	_mask_top = _make_mask_poly("Top")
+	_mask_bottom = _make_mask_poly("Bottom")
+	_mask_left = _make_mask_poly("Left")
+	_mask_right = _make_mask_poly("Right")
+
+
+func _make_mask_poly(poly_name: String) -> Polygon2D:
+	var existing := _void_mask.get_node_or_null(poly_name) as Polygon2D
+	if existing != null:
+		return existing
+	var poly := Polygon2D.new()
+	poly.name = poly_name
+	poly.color = Color(0, 0, 0, 1)
+	_void_mask.add_child(poly)
+	return poly
+
+
+func _set_mask_rect(poly: Polygon2D, rect: Rect2) -> void:
+	if poly == null:
+		return
+	if rect.size.x <= 0.5 or rect.size.y <= 0.5:
+		poly.visible = false
+		return
+	poly.visible = true
+	poly.polygon = PackedVector2Array([
+		rect.position,
+		Vector2(rect.end.x, rect.position.y),
+		rect.end,
+		Vector2(rect.position.x, rect.end.y),
+	])
+
+
+func sync_void_mask(view: Rect2) -> void:
+	## Black void around GroundLayer. Sits under dirt/units so crowns and clicks stay visible.
+	if _void_mask == null:
+		return
+	var ground := ground_world_rect()
+	if ground.size.x < 1.0 or view.size.x < 1.0:
+		_void_mask.visible = false
+		return
+	_void_mask.visible = true
+	var view_top := view.position.y
+	var view_bottom := view.end.y
+	var view_left := view.position.x
+	var view_right := view.end.x
+	_set_mask_rect(_mask_top, Rect2(
+		Vector2(view_left, view_top),
+		Vector2(view.size.x, maxf(0.0, ground.position.y - view_top))
+	))
+	_set_mask_rect(_mask_bottom, Rect2(
+		Vector2(view_left, ground.end.y),
+		Vector2(view.size.x, maxf(0.0, view_bottom - ground.end.y))
+	))
+	var mid_top := maxf(view_top, ground.position.y)
+	var mid_bottom := minf(view_bottom, ground.end.y)
+	var mid_h := maxf(0.0, mid_bottom - mid_top)
+	_set_mask_rect(_mask_left, Rect2(
+		Vector2(view_left, mid_top),
+		Vector2(maxf(0.0, ground.position.x - view_left), mid_h)
+	))
+	_set_mask_rect(_mask_right, Rect2(
+		Vector2(ground.end.x, mid_top),
+		Vector2(maxf(0.0, view_right - ground.end.x), mid_h)
+	))
+
+
+func shadows_layer() -> Node2D:
+	return _shadows_layer
+
+
+func fx_layer() -> Node2D:
+	return _fx_layer
+
+
+func props_layer() -> Node2D:
+	return _props_root
+
+
+func entities_layer() -> Node2D:
+	return _entities
+
+
+func _props_parent() -> Node2D:
+	return _props_root if _props_root != null else self
+
+
+func grid_to_world(col: int, row: int) -> Vector2:
+	## Flat-top odd-q, then dimetric Y squash (2:1 bbox).
 	var x := HEX_SIZE * 1.5 * float(col)
-	var z := HEX_SIZE * sqrt(3.0) * (float(row) + 0.5 * float(col & 1))
-	# Units / props sit on the slab top.
-	return Vector3(x, HEX_THICK, z)
+	var y := HEX_SIZE * sqrt(3.0) * (float(row) + 0.5 * float(col & 1))
+	return Vector2(x, y * DIMETRIC_Y_SCALE)
 
 
-func world_to_grid(world: Vector3) -> Vector2i:
+func world_to_grid(world: Vector2) -> Vector2i:
 	if GRID_COLS < 1 or GRID_ROWS < 1:
 		return Vector2i(-1, -1)
-	var flat := Vector2(world.x, world.z)
-	## Flat-top inverse (redblobgames).
-	var q := (2.0 / 3.0 * flat.x) / HEX_SIZE
-	var r := (-1.0 / 3.0 * flat.x + sqrt(3.0) / 3.0 * flat.y) / HEX_SIZE
+	## Unsquash Y, then flat-top inverse (redblobgames).
+	var uy := world.y / DIMETRIC_Y_SCALE
+	var q := (2.0 / 3.0 * world.x) / HEX_SIZE
+	var r := (-1.0 / 3.0 * world.x + sqrt(3.0) / 3.0 * uy) / HEX_SIZE
 	var axial := _axial_round(q, r)
 	var approx := _axial_to_offset(axial.x, axial.y)
-	# Clamp first, then nearest among seed + 2 rings so border outer halves
-	# still resolve to a real edge hex under the oblique camera.
 	var seed := Vector2i(
 		clampi(approx.x, 0, GRID_COLS - 1),
 		clampi(approx.y, 0, GRID_ROWS - 1)
@@ -142,13 +277,13 @@ func world_to_grid(world: Vector3) -> Vector2i:
 
 
 func map_xz_bounds() -> Rect2:
-	## Inclusive XZ bounds covering border hex vertices (for camera + picking).
+	## Inclusive XY bounds covering border hex vertices (for camera + picking).
 	if GRID_COLS < 1 or GRID_ROWS < 1:
 		return Rect2()
 	var min_x := INF
 	var max_x := -INF
-	var min_z := INF
-	var max_z := -INF
+	var min_y := INF
+	var max_y := -INF
 	for c in [
 		grid_to_world(0, 0),
 		grid_to_world(GRID_COLS - 1, 0),
@@ -159,12 +294,12 @@ func map_xz_bounds() -> Rect2:
 	]:
 		min_x = minf(min_x, c.x)
 		max_x = maxf(max_x, c.x)
-		min_z = minf(min_z, c.z)
-		max_z = maxf(max_z, c.z)
-	var pad := HEX_SIZE
+		min_y = minf(min_y, c.y)
+		max_y = maxf(max_y, c.y)
+	var pad := HEX_TILE_W * 0.5
 	return Rect2(
-		Vector2(min_x - pad, min_z - pad),
-		Vector2((max_x - min_x) + pad * 2.0, (max_z - min_z) + pad * 2.0)
+		Vector2(min_x - pad, min_y - pad),
+		Vector2((max_x - min_x) + pad * 2.0, (max_y - min_y) + pad * 2.0)
 	)
 
 
@@ -176,30 +311,30 @@ func set_map_size(cols: int, rows: int) -> void:
 	## Only call with server `grid_w` / `grid_h` (or legacy `grid`).
 	if cols < 1 or rows < 1:
 		return
-	if cols == GRID_COLS and rows == GRID_ROWS and _ground != null and _ground.mesh != null:
+	if cols == GRID_COLS and rows == GRID_ROWS and _ground != null and _ground.texture != null:
 		return
 	GRID_COLS = cols
 	GRID_ROWS = rows
 	_rebuild_ground_bed()
 
 
-func map_center() -> Vector3:
+func map_center() -> Vector2:
 	if GRID_COLS < 1 or GRID_ROWS < 1:
-		return Vector3.ZERO
+		return Vector2.ZERO
 	var a := grid_to_world(0, 0)
 	var b := grid_to_world(GRID_COLS - 1, GRID_ROWS - 1)
 	return (a + b) * 0.5
 
 
-func map_extents() -> Vector3:
-	## Half-size of map AABB on XZ (y unused).
-	var half := Vector3.ZERO
+func map_extents() -> Vector2:
+	## Half-size of map AABB.
+	var half := Vector2.ZERO
 	if GRID_COLS < 1 or GRID_ROWS < 1:
 		return half
 	var min_x := INF
 	var max_x := -INF
-	var min_z := INF
-	var max_z := -INF
+	var min_y := INF
+	var max_y := -INF
 	for c in [
 		grid_to_world(0, 0),
 		grid_to_world(GRID_COLS - 1, 0),
@@ -208,29 +343,35 @@ func map_extents() -> Vector3:
 	]:
 		min_x = minf(min_x, c.x)
 		max_x = maxf(max_x, c.x)
-		min_z = minf(min_z, c.z)
-		max_z = maxf(max_z, c.z)
-	# Pad past border hex vertices so oblique edge clicks still hit.
-	half.x = (max_x - min_x) * 0.5 + HEX_SIZE * 1.5
-	half.z = (max_z - min_z) * 0.5 + HEX_SIZE * 1.5
+		min_y = minf(min_y, c.y)
+		max_y = maxf(max_y, c.y)
+	half.x = (max_x - min_x) * 0.5 + HEX_TILE_W * 0.75
+	half.y = (max_y - min_y) * 0.5 + HEX_TILE_H * 0.75
 	return half
 
 
-## Kept for callers that used 2D map size; returns (width, depth) on XZ.
 func map_pixel_size() -> Vector2:
 	var e := map_extents()
-	return Vector2(e.x * 2.0, e.z * 2.0)
+	return Vector2(e.x * 2.0, e.y * 2.0)
 
 
 func ground_plane_size() -> Vector2:
-	## World XZ size of DirtBed (matches _rebuild_ground_bed).
 	var e := map_extents()
-	return Vector2(e.x * 2.0, e.z * 2.0)
+	return Vector2(e.x * 2.0, e.y * 2.0)
+
+
+func ground_world_rect() -> Rect2:
+	## GroundLayer DirtBed AABB in world space.
+	var size := ground_plane_size()
+	if size.x < 1.0 or size.y < 1.0:
+		return Rect2()
+	var center := map_center()
+	return Rect2(center - size * 0.5, size)
 
 
 func ground_texel_size() -> Vector2i:
-	if _mat_ground != null and _mat_ground.albedo_texture != null:
-		var t := _mat_ground.albedo_texture
+	if _ground != null and _ground.texture != null:
+		var t := _ground.texture
 		return Vector2i(t.get_width(), t.get_height())
 	return Vector2i(4096, 4096)
 
@@ -313,8 +454,11 @@ func set_obstacle_clear(on: bool) -> void:
 	if on == _obstacle_clear_on:
 		return
 	_obstacle_clear_on = on
-	if _walls_root != null:
-		_walls_root.visible = not on
+	if _props_root != null:
+		for child in _props_root.get_children():
+			if child.has_meta("zz_prop"):
+				child.visible = not on
+				_set_cover_shadow_visible(child, not on)
 	_rebuild_overlay()
 
 
@@ -322,92 +466,9 @@ func clear_obstacle_clear() -> void:
 	set_obstacle_clear(false)
 
 
-func _cache_wall_meshes() -> void:
-	_wall_mesh_cache.clear()
-	if _walls_root == null:
-		return
-	for child in _walls_root.find_children("*", "MeshInstance3D", true, false):
-		_wall_mesh_cache.append(child)
-
-
-func _aabb_view_depth_min(ab: AABB, origin: Vector3, view: Vector3) -> float:
-	## Nearest AABB corner along camera forward (into the scene).
-	var mn := INF
-	for i in 8:
-		var d: float = (ab.get_endpoint(i) - origin).dot(view)
-		if d < mn:
-			mn = d
-	return mn
-
-
-func _aabb_view_depth_max(ab: AABB, origin: Vector3, view: Vector3) -> float:
-	var mx := -INF
-	for i in 8:
-		var d: float = (ab.get_endpoint(i) - origin).dot(view)
-		if d > mx:
-			mx = d
-	return mx
-
-
-func _xz_in_aabb(ab: AABB, p: Vector3, pad: float) -> bool:
-	return (
-		p.x >= ab.position.x - pad and p.x <= ab.end.x + pad
-		and p.z >= ab.position.z - pad and p.z <= ab.end.z + pad
-	)
-
-
-func update_occlusion_fade(cam: Camera3D, unit_feet: Array) -> void:
-	## Fade only when the unit is clearly behind the prop (view blocked).
-	## Standing in/beside a fat car AABB used to false-trigger (near bumper < unit depth).
-	if _wall_mesh_cache.is_empty():
-		return
-	if _obstacle_clear_on or cam == null:
-		for mi in _wall_mesh_cache:
-			if is_instance_valid(mi):
-				(mi as GeometryInstance3D).transparency = 0.0
-		return
-	var view := -cam.global_transform.basis.z.normalized()
-	var cam_pos := cam.global_position
-	var occlude: Dictionary = {} # MeshInstance3D -> true
-	for feet_v in unit_feet:
-		if typeof(feet_v) != TYPE_VECTOR3:
-			continue
-		var feet: Vector3 = feet_v
-		var samples: Array[Vector3] = [
-			feet + Vector3(0, 0.35, 0),
-			feet + Vector3(0, CAPSULE_HEIGHT_REF * 0.55, 0),
-			feet + Vector3(0, CAPSULE_HEIGHT_REF * 0.88, 0),
-		]
-		for sample in samples:
-			var from := sample - view * 80.0
-			var unit_d: float = (sample - cam_pos).dot(view)
-			for mi in _wall_mesh_cache:
-				if not is_instance_valid(mi) or occlude.has(mi):
-					continue
-				var mesh_i := mi as MeshInstance3D
-				if mesh_i.mesh == null:
-					continue
-				var ab_full: AABB = mesh_i.global_transform * mesh_i.mesh.get_aabb()
-				## Standing on/inside the prop footprint → not “behind”, don’t ghost.
-				if _xz_in_aabb(ab_full, feet, 0.35):
-					continue
-				## Shrink fat GLB padding so side-grazing doesn't count as cover.
-				var c := ab_full.get_center()
-				var half := ab_full.size * 0.38
-				var ab := AABB(c - half, half * 2.0)
-				if not ab.intersects_segment(from, sample):
-					continue
-				var prop_near := _aabb_view_depth_min(ab, cam_pos, view)
-				var prop_far := _aabb_view_depth_max(ab, cam_pos, view)
-				var prop_mid := (prop_near + prop_far) * 0.5
-				## Need prop in front of unit AND unit behind prop center (not just beside).
-				if prop_near < unit_d - 0.12 and unit_d > prop_mid + 0.2:
-					occlude[mi] = true
-	for mi2 in _wall_mesh_cache:
-		if not is_instance_valid(mi2):
-			continue
-		var g := mi2 as GeometryInstance3D
-		g.transparency = OCCLUSION_FADE if occlude.has(mi2) else 0.0
+func update_occlusion_fade(_cam = null, _unit_feet: Array = []) -> void:
+	## 2D uses y-sort; kept so old callers stay valid.
+	pass
 
 
 func set_walls(list: Array) -> void:
@@ -444,26 +505,15 @@ func walls_dict() -> Dictionary:
 	return _walls
 
 
-func screen_to_ground(screen_pos: Vector2) -> Vector3:
-	var cam := get_viewport().get_camera_3d()
-	if cam == null:
-		return Vector3.ZERO
-	var from := cam.project_ray_origin(screen_pos)
-	var dir := cam.project_ray_normal(screen_pos)
-	# Intersect slab top plane so picking matches unit feet.
-	var plane_y := HEX_THICK
-	if absf(dir.y) < 0.0001:
-		return Vector3(from.x, plane_y, from.z)
-	var t := (plane_y - from.y) / dir.y
-	if t < 0.0:
-		return Vector3.ZERO
-	return from + dir * t
+func screen_to_ground(screen_pos: Vector2) -> Vector2:
+	var vp := get_viewport()
+	if vp == null:
+		return Vector2.ZERO
+	return vp.get_canvas_transform().affine_inverse() * screen_pos
 
 
-func _flat_dist_sq(a: Vector3, b: Vector3) -> float:
-	var dx := a.x - b.x
-	var dz := a.z - b.z
-	return dx * dx + dz * dz
+func _flat_dist_sq(a: Vector2, b: Vector2) -> float:
+	return a.distance_squared_to(b)
 
 
 func _axial_to_offset(q: int, r: int) -> Vector2i:
@@ -489,114 +539,13 @@ func _axial_round(fq: float, fr: float) -> Vector2i:
 	return Vector2i(rx, rz)
 
 
-func _build_materials() -> void:
-	## Shaded so DirectionalLight shadows land on the dirt (unshaded receives none).
-	_mat_ground = _make_mat(Color(1, 1, 1, 1.0))
-	_mat_ground.roughness = 1.0
-	_mat_ground.metallic = 0.0
-	var tex: Texture2D = load(GROUND_TEX_PATH) as Texture2D
-	if tex != null:
-		_mat_ground.albedo_texture = tex
-		## No mipmaps: keep texel sharpness at ~1:1 ortho (pan for the rest of the map).
-		_mat_ground.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	else:
-		_mat_ground.albedo_color = Color(0.18, 0.16, 0.14, 1.0)
-	## Flat washes: path / highlight only (no reach “can move here” fill).
-	_mat_reach = _make_wash_mat(Color(0.55, 0.78, 0.42, 0.16)) ## unused while reach wash off
-	_mat_path_ok = _make_wash_mat(Color(0.55, 0.78, 0.42, 0.28))
-	_mat_range = _make_wash_mat(Color(0.85, 0.45, 0.38, 0.16))
-	_mat_hl = _make_wash_mat(Color(0.55, 0.78, 0.40, 0.34))
-	_mat_block = _make_wash_mat(Color(0.06, 0.05, 0.05, 0.62))
-	_mat_own_outline = _make_line_mat(Color(0.35, 0.78, 1.0, 1.0))
-	_mat_enemy_outline = _make_line_mat(Color(0.95, 0.28, 0.22, 1.0))
-
-
-func _make_mat(col: Color, transparent: bool = false) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = 0.88
-	m.metallic = 0.0
-	if transparent:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return m
-
-
-func _make_wash_mat(col: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	## Depth-test ON so unit feet occlude the wash; don't write depth (soft stack of washes).
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	m.no_depth_test = false
-	m.render_priority = -2
-	return m
-
-
-func _make_line_mat(col: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	## Was no_depth_test — ring drew over boots. Depth-test so the model wins.
-	m.no_depth_test = false
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	m.render_priority = -1
-	return m
-
-
-func _hex_ring(size: float, y: float) -> Array[Vector3]:
-	## Flat-top: vertices at 0°, 60°, … (flat edges north/south on XZ).
-	var pts: Array[Vector3] = []
+func _hex_ring(size: float) -> PackedVector2Array:
+	## Flat-top hex, Y squashed to dimetric 2:1.
+	var pts := PackedVector2Array()
 	for i in 6:
 		var angle := deg_to_rad(60.0 * float(i))
-		pts.append(Vector3(cos(angle) * size, y, sin(angle) * size))
+		pts.append(Vector2(cos(angle) * size, sin(angle) * size * DIMETRIC_Y_SCALE))
 	return pts
-
-
-func _make_hex_top(size: float, y: float) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pts := _hex_ring(size, y)
-	var center := Vector3(0, y, 0)
-	var n := Vector3.UP
-	for i in 6:
-		var j := (i + 1) % 6
-		st.set_normal(n)
-		st.add_vertex(center)
-		st.set_normal(n)
-		st.add_vertex(pts[i])
-		st.set_normal(n)
-		st.add_vertex(pts[j])
-	st.generate_normals()
-	return st.commit()
-
-
-func _make_hex_outline_mesh(size: float, y: float = 0.025) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var inner := size * 0.88
-	var outer := size
-	var n := Vector3.UP
-	var outer_pts := _hex_ring(outer, y)
-	var inner_pts := _hex_ring(inner, y)
-	for i in 6:
-		var j := (i + 1) % 6
-		st.set_normal(n)
-		st.add_vertex(inner_pts[i])
-		st.set_normal(n)
-		st.add_vertex(outer_pts[i])
-		st.set_normal(n)
-		st.add_vertex(outer_pts[j])
-		st.set_normal(n)
-		st.add_vertex(inner_pts[i])
-		st.set_normal(n)
-		st.add_vertex(outer_pts[j])
-		st.set_normal(n)
-		st.add_vertex(inner_pts[j])
-	return st.commit()
 
 
 func _rebuild_unit_outlines() -> void:
@@ -606,7 +555,7 @@ func _rebuild_unit_outlines() -> void:
 		_outlines_root.remove_child(c)
 		c.free()
 	if _own_cell.x >= 0:
-		_spawn_unit_pad(_own_cell, _mat_own_outline)
+		_spawn_unit_pad(_own_cell, _col_own_outline)
 	for e in _enemy_cells:
 		if typeof(e) != TYPE_VECTOR2I:
 			continue
@@ -615,63 +564,97 @@ func _rebuild_unit_outlines() -> void:
 			continue
 		if cell == _own_cell:
 			continue
-		_spawn_unit_pad(cell, _mat_enemy_outline)
+		_spawn_unit_pad(cell, _col_enemy_outline)
 
 
-func _spawn_unit_pad(pc: Vector2i, outline_mat: StandardMaterial3D) -> void:
-	# Outline only — same cell center/Y as wash (no raised offset → no pitch parallax).
-	var ring := MeshInstance3D.new()
-	ring.mesh = _hex_outline_mesh
-	ring.material_override = outline_mat
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var c := grid_to_world(pc.x, pc.y)
-	ring.position = Vector3(c.x, 0.0, c.z)
-	_outlines_root.add_child(ring)
+func _spawn_unit_pad(pc: Vector2i, outline_col: Color) -> void:
+	var ring := Polygon2D.new()
+	ring.polygon = _hex_outline_outer
+	ring.color = outline_col
+	var hole := Polygon2D.new()
+	hole.polygon = _hex_outline_inner
+	hole.color = Color(0, 0, 0, 0)
+	## Punch visually: draw a slightly smaller hex in a dark-clear isn't possible on Polygon2D.
+	## Use Line2D ring instead for a readable outline.
+	ring.free()
+	hole.free()
+	var line := Line2D.new()
+	line.width = 2.4
+	line.default_color = outline_col
+	line.closed = true
+	line.joint_mode = Line2D.LINE_JOINT_ROUND
+	line.points = _hex_outline_outer
+	line.position = grid_to_world(pc.x, pc.y)
+	_outlines_root.add_child(line)
 
 
 func _rebuild_ground_bed() -> void:
 	if _ground == null:
 		return
 	var center := map_center()
-	var ext := map_extents()
-	var plane := PlaneMesh.new()
-	# Tight to playable AABB; square bg maps 1:1 when extents.x ≈ extents.z.
-	plane.size = Vector2(ext.x * 2.0, ext.z * 2.0)
-	_ground.mesh = plane
-	_ground.material_override = _mat_ground
-	_ground.position = Vector3(center.x, 0.0, center.z)
+	var size := ground_plane_size()
+	var tex: Texture2D = load(GROUND_TEX_PATH) as Texture2D
+	if tex != null:
+		_ground.texture = tex
+		_ground.modulate = Color.WHITE
+		var tw := float(tex.get_width())
+		var th := float(tex.get_height())
+		if tw < 1.0:
+			tw = 1.0
+		if th < 1.0:
+			th = 1.0
+		_ground.scale = Vector2(size.x / tw, size.y / th)
+	else:
+		_ground.texture = null
+		_ground.modulate = Color(0.18, 0.16, 0.14, 1.0)
+		_ground.scale = Vector2.ONE
+	_ground.position = center
+	_rebuild_hex_floor()
+
+
+func _rebuild_hex_floor() -> void:
+	if _hex_floor == null:
+		return
+	for c in _hex_floor.get_children():
+		_hex_floor.remove_child(c)
+		c.free()
+	if GRID_COLS < 1 or GRID_ROWS < 1:
+		return
+	var tex: Texture2D = load(HEX_TEX_PATH) as Texture2D
+	if tex == null:
+		return
+	for row in GRID_ROWS:
+		for col in GRID_COLS:
+			var spr := Sprite2D.new()
+			spr.texture = tex
+			spr.centered = true
+			spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			spr.position = grid_to_world(col, row)
+			_hex_floor.add_child(spr)
 
 
 func _rebuild_floor() -> void:
-	# No full-map hex grid — continuous ground only.
 	_rebuild_ground_bed()
-	if _floor_mm != null:
-		_floor_mm.multimesh = null
-		_floor_mm.visible = false
 
 
 func _rebuild_overlay() -> void:
-	if _overlay_mm == null:
+	if _overlay_root == null:
 		return
-	## free() not queue_free — hover rebuilds every move; deferred free stacked ghost hexes.
-	for c in _overlay_mm.get_children():
-		_overlay_mm.remove_child(c)
+	for c in _overlay_root.get_children():
+		_overlay_root.remove_child(c)
 		c.free()
-	_overlay_mm.multimesh = null
 	var path_keys: Dictionary = {}
 	for i in range(_path_cells.size()):
 		if i > 0 and i > _path_affordable_steps:
 			break
 		var pc: Vector2i = _path_cells[i]
 		path_keys[ZZLos.wall_key(pc.x, pc.y)] = true
-	## Space clear-mode: dark wash on every obstacle hex (under other washes).
-	if _obstacle_clear_on and _mat_block != null:
+	if _obstacle_clear_on:
 		for key in _walls.keys():
 			var parts: PackedStringArray = str(key).split(",")
 			if parts.size() < 2:
 				continue
-			_spawn_overlay_hex(Vector2i(int(parts[0]), int(parts[1])), _mat_block, true)
-	## Ctrl range wash only — no “reachable hexes” green fill.
+			_spawn_overlay_hex(Vector2i(int(parts[0]), int(parts[1])), _col_block)
 	if not _range_cells.is_empty():
 		for fc in _range_cells:
 			if typeof(fc) != TYPE_VECTOR2I:
@@ -679,59 +662,84 @@ func _rebuild_overlay() -> void:
 			var fcell: Vector2i = fc
 			if path_keys.has(ZZLos.wall_key(fcell.x, fcell.y)):
 				continue
-			_spawn_overlay_hex(fcell, _mat_range, true)
-	## Path steps only (skip start — unit outline already marks it; wash under feet Z-fights boots).
+			_spawn_overlay_hex(fcell, _col_range)
 	for i in range(_path_cells.size()):
 		if i == 0:
 			continue
 		if i > _path_affordable_steps:
 			break
 		var pc2: Vector2i = _path_cells[i]
-		_spawn_overlay_hex(pc2, _mat_path_ok)
+		_spawn_overlay_hex(pc2, _col_path)
 	if _highlight.x >= 0 and not path_keys.has(ZZLos.wall_key(_highlight.x, _highlight.y)):
-		_spawn_overlay_hex(_highlight, _mat_hl)
+		_spawn_overlay_hex(_highlight, _col_hl)
 
 
-func _spawn_overlay_hex(pc: Vector2i, mat: StandardMaterial3D, _soft_wash: bool = true) -> void:
-	var mi := MeshInstance3D.new()
-	## Flat hex top only — same as reach/range (no extruded prism).
-	mi.mesh = _hex_wash_mesh
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var c := grid_to_world(pc.x, pc.y)
-	mi.position = Vector3(c.x, 0.0, c.z)
-	_overlay_mm.add_child(mi)
+func _spawn_overlay_hex(pc: Vector2i, col: Color) -> void:
+	var poly := Polygon2D.new()
+	poly.polygon = _hex_wash_pts
+	poly.color = col
+	poly.position = grid_to_world(pc.x, pc.y)
+	_overlay_root.add_child(poly)
 
 
 func _update_path_label() -> void:
 	if _path_label == null:
 		return
-	## Like 2d: only affordable AP cost, no "X / Y" beyond-budget label.
 	var show_ap := _path_affordable_ap if _path_affordable_ap > 0 else 0
 	if _path_cells.is_empty() or show_ap <= 0 or _path_affordable_steps <= 0:
 		_path_label.visible = false
 		return
-	## Anchor at last affordable step (not beyond-ОД tip).
 	var end_i := clampi(_path_affordable_steps, 0, _path_cells.size() - 1)
 	var end: Vector2i = _path_cells[end_i]
 	var c := grid_to_world(end.x, end.y)
-	## Low over the hex top — was 1.6 (looked sky-high under iso pitch).
-	_path_label.position = c + Vector3(0, 0.35, 0)
+	_path_label.position = c + Vector2(-22, -HEX_TILE_H * 0.85)
 	_path_label.text = "%d ОД" % show_ap
 	_path_label.modulate = Color(0.45, 0.95, 0.55)
 	_path_label.visible = true
 
 
-func _rebuild_walls() -> void:
-	if _walls_root == null:
+func _clear_cover_shadows() -> void:
+	if _shadows_layer == null:
 		return
-	## Free immediately so mesh cache does not keep queued-for-delete instances.
-	while _walls_root.get_child_count() > 0:
-		var old: Node = _walls_root.get_child(0)
-		_walls_root.remove_child(old)
+	var to_free: Array = []
+	for child in _shadows_layer.get_children():
+		if child.has_meta("zz_cover_shadow"):
+			to_free.append(child)
+	for old in to_free:
+		_shadows_layer.remove_child(old)
 		old.free()
-	_walls_root.visible = not _obstacle_clear_on
-	## kind → cells; multi-cell props cluster into one mesh (or stack) each.
+
+
+func _set_cover_shadow_visible(prop: Node, on: bool) -> void:
+	if prop == null or not prop.has_meta("zz_cover_shadow_ref"):
+		return
+	var sh: Variant = prop.get_meta("zz_cover_shadow_ref")
+	if sh is Sprite2D and is_instance_valid(sh):
+		(sh as Sprite2D).visible = on
+
+
+func _bind_cover_shadow(prop: Node2D, world_pos: Vector2, size: Vector2) -> void:
+	if prop == null or _shadows_layer == null:
+		return
+	var sh := ZZShadowSync.attach_cover(_shadows_layer, world_pos, size)
+	prop.set_meta("zz_cover_shadow_ref", sh)
+	if sh != null:
+		sh.visible = prop.visible
+
+
+func _rebuild_walls() -> void:
+	var parent := _props_parent()
+	if parent == null:
+		return
+	_clear_cover_shadows()
+	var to_free: Array = []
+	for child in parent.get_children():
+		if child.has_meta("zz_prop"):
+			to_free.append(child)
+	for old in to_free:
+		parent.remove_child(old)
+		old.free()
+	parent.visible = true
 	var prop_cells: Dictionary = {} # kind -> Array[Vector2i]
 	for key in _walls.keys():
 		var parts: PackedStringArray = str(key).split(",")
@@ -740,7 +748,6 @@ func _rebuild_walls() -> void:
 		var x := int(parts[0])
 		var y := int(parts[1])
 		var kind := str(_walls[key])
-		## Legacy "full" buckets with block_wall (same prop + tier full).
 		var bucket := "block_wall" if kind == "full" else kind
 		if bucket == "block" or bucket == "car" or bucket == "half" or bucket == "block_wall":
 			if not prop_cells.has(bucket):
@@ -749,13 +756,15 @@ func _rebuild_walls() -> void:
 			continue
 		var node := _make_wall_node(kind, x, y)
 		node.position = grid_to_world(x, y)
-		_walls_root.add_child(node)
+		node.visible = not _obstacle_clear_on
+		node.set_meta("zz_prop", true)
+		parent.add_child(node)
+		_bind_cover_shadow(node, node.position, Vector2(56.0, 22.0))
 	for kind in prop_cells.keys():
 		var k := str(kind)
 		var want := _prop_kind_footprint(k)
 		var cells: Array = prop_cells[kind]
 		for cluster in _cluster_prop_cells(cells):
-			## Split merged neighbors into exact kind rects (2×1 / 5×2) so mesh ↔ black hexes match.
 			var covered: Dictionary = {}
 			for rect in _extract_kind_rects(cluster, want.x, want.y):
 				for rc in rect:
@@ -763,138 +772,76 @@ func _rebuild_walls() -> void:
 					covered[ZZLos.wall_key(rcell.x, rcell.y)] = true
 				var prop := _spawn_prop_cluster(k, rect)
 				if prop != null:
-					_walls_root.add_child(prop)
-			## Cells that still block pathfind but got no mesh → visible pad (no “ghost walls”).
+					prop.visible = not _obstacle_clear_on
+					prop.set_meta("zz_prop", true)
+					parent.add_child(prop)
+					var sh_size := Vector2(88.0, 28.0) if k == "car" else Vector2(64.0, 24.0)
+					var base := Vector2.ZERO
+					if prop.has_meta("zz_cover_base"):
+						base = prop.get_meta("zz_cover_base")
+					else:
+						base = prop.position
+					_bind_cover_shadow(prop, base, sh_size)
 			for raw in cluster:
 				var cell: Vector2i = raw
 				if covered.has(ZZLos.wall_key(cell.x, cell.y)):
 					continue
-				_walls_root.add_child(_spawn_blocker_pad(cell))
-	_cache_wall_meshes()
+				var pad := _spawn_blocker_pad(cell)
+				pad.visible = not _obstacle_clear_on
+				pad.set_meta("zz_prop", true)
+				parent.add_child(pad)
 
 
-func _make_cover_noise(seed_v: int, dark: Color, mid: Color, lit: Color) -> ImageTexture:
-	var noise := FastNoiseLite.new()
-	noise.seed = seed_v
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.frequency = 0.11
-	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	noise.fractal_octaves = 4
-	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
-	grad.colors = PackedColorArray([dark, mid, lit])
-	const SZ := 64
-	var img := Image.create(SZ, SZ, false, Image.FORMAT_RGBA8)
-	for y in SZ:
-		for x in SZ:
-			var n := (noise.get_noise_2d(float(x), float(y)) + 1.0) * 0.5
-			var grit := (noise.get_noise_2d(float(x) * 2.7 + 8.0, float(y) * 2.7) + 1.0) * 0.5
-			img.set_pixel(x, y, grad.sample(clampf(n * 0.7 + grit * 0.3, 0.0, 1.0)))
-	return ImageTexture.create_from_image(img)
-
-
-func _make_cover_mat(tint: Color, seed_v: int, dark: Color, mid: Color, lit: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = tint
-	m.albedo_texture = _make_cover_noise(seed_v, dark, mid, lit)
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.94
-	m.metallic = 0.0
-	m.uv1_scale = Vector3(1.8, 1.8, 1.8)
-	return m
-
-
-func _add_box_face(st: SurfaceTool, verts: Array, normal: Vector3, col: Color, uvs: Array) -> void:
-	# Two triangles: 0-1-2, 0-2-3
-	for idx in [0, 1, 2, 0, 2, 3]:
-		st.set_normal(normal)
-		st.set_color(col)
-		st.set_uv(uvs[idx])
-		st.add_vertex(verts[idx])
-
-
-func _make_faceted_box(size: Vector3) -> ArrayMesh:
-	## Box with darker sides / bottom so edges read under flat lighting.
-	var hx := size.x * 0.5
-	var hy := size.y * 0.5
-	var hz := size.z * 0.5
-	var top_c := Color(1.05, 1.05, 1.02, 1.0)
-	var side_c := Color(0.55, 0.56, 0.54, 1.0)
-	var end_c := Color(0.42, 0.43, 0.41, 1.0)
-	var bot_c := Color(0.28, 0.28, 0.27, 1.0)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Top (+Y)
-	_add_box_face(st, [
-		Vector3(-hx, hy, -hz), Vector3(hx, hy, -hz), Vector3(hx, hy, hz), Vector3(-hx, hy, hz)
-	], Vector3.UP, top_c, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
-	# Bottom (-Y)
-	_add_box_face(st, [
-		Vector3(-hx, -hy, hz), Vector3(hx, -hy, hz), Vector3(hx, -hy, -hz), Vector3(-hx, -hy, -hz)
-	], Vector3.DOWN, bot_c, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
-	# +Z / -Z (long sides)
-	_add_box_face(st, [
-		Vector3(-hx, -hy, hz), Vector3(-hx, hy, hz), Vector3(hx, hy, hz), Vector3(hx, -hy, hz)
-	], Vector3.FORWARD, side_c, [Vector2(0, 1), Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)])
-	_add_box_face(st, [
-		Vector3(hx, -hy, -hz), Vector3(hx, hy, -hz), Vector3(-hx, hy, -hz), Vector3(-hx, -hy, -hz)
-	], Vector3.BACK, side_c, [Vector2(0, 1), Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)])
-	# +X / -X (ends — darkest)
-	_add_box_face(st, [
-		Vector3(hx, -hy, hz), Vector3(hx, hy, hz), Vector3(hx, hy, -hz), Vector3(hx, -hy, -hz)
-	], Vector3.RIGHT, end_c, [Vector2(0, 1), Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)])
-	_add_box_face(st, [
-		Vector3(-hx, -hy, -hz), Vector3(-hx, hy, -hz), Vector3(-hx, hy, hz), Vector3(-hx, -hy, hz)
-	], Vector3.LEFT, end_c, [Vector2(0, 1), Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)])
-	st.generate_normals()
-	return st.commit()
-
-
-func _spawn_cover_box(parent: Node3D, size: Vector3, mat: StandardMaterial3D, pos: Vector3, yaw_deg: float = 0.0) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = _make_faceted_box(size)
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	mi.position = pos
-	mi.rotation_degrees.y = yaw_deg
-	parent.add_child(mi)
-
-
-func _make_wall_node(_kind: String, _col: int = 0, _row: int = 0) -> Node3D:
-	## Window only: low sill + two side posts (open middle) — not the old tall double-box columns.
-	var root := Node3D.new()
-	var concrete := _make_cover_mat(
-		Color(0.88, 0.88, 0.86, 1.0), 82,
-		Color(0.28, 0.28, 0.27), Color(0.48, 0.47, 0.45), Color(0.68, 0.67, 0.64)
-	)
-	var w := HEX_SIZE * 1.55
-	var d := HEX_SIZE * 0.42
-	## Sill / low wall across the hex.
-	_spawn_cover_box(root, Vector3(w, 0.55, d), concrete, Vector3(0.0, 0.28, 0.0), 0.0)
-	## Side posts leave a window gap in the middle.
-	var post_w := HEX_SIZE * 0.28
-	var post_h := 1.15
-	_spawn_cover_box(root, Vector3(post_w, post_h, d * 0.95), concrete, Vector3(-w * 0.38, 0.55 + post_h * 0.5, 0.0), 0.0)
-	_spawn_cover_box(root, Vector3(post_w, post_h, d * 0.95), concrete, Vector3(w * 0.38, 0.55 + post_h * 0.5, 0.0), 0.0)
-	## Thin lintel on top of posts.
-	_spawn_cover_box(root, Vector3(w * 0.92, 0.22, d * 0.9), concrete, Vector3(0.0, 0.55 + post_h + 0.11, 0.0), 0.0)
+func _make_wall_node(_kind: String, _col: int = 0, _row: int = 0) -> Node2D:
+	## Window / leftover kind: high cover sprite, base at origin.
+	var root := Node2D.new()
+	_add_cover_sprite(root, COVER_HIGH_TEX_PATH, Vector2(HEX_TILE_W, 110.0))
 	return root
 
 
-func _spawn_blocker_pad(pc: Vector2i) -> MeshInstance3D:
-	## Flat dark hex on wall cells that have no prop mesh (extract leftover).
-	var mi := MeshInstance3D.new()
-	mi.mesh = _hex_wash_mesh
-	mi.material_override = _mat_block if _mat_block != null else _make_wash_mat(Color(0.06, 0.05, 0.05, 0.75))
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var c := grid_to_world(pc.x, pc.y)
-	mi.position = Vector3(c.x, 0.0, c.z)
-	return mi
+func _add_cover_sprite(parent: Node2D, tex_path: String, fit: Vector2) -> void:
+	var tex: Texture2D = load(tex_path) as Texture2D
+	if tex == null:
+		_add_rect(parent, fit, Color(0.50, 0.49, 0.46, 1.0), Vector2(0, -fit.y * 0.5))
+		return
+	var spr := Sprite2D.new()
+	spr.name = "CoverSprite"
+	spr.texture = tex
+	spr.centered = true
+	spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var tw := float(tex.get_width())
+	var th := float(tex.get_height())
+	if tw < 1.0:
+		tw = 1.0
+	if th < 1.0:
+		th = 1.0
+	spr.scale = Vector2(fit.x / tw, fit.y / th)
+	## Base center at parent origin; sprite hangs upward.
+	spr.position = Vector2(0.0, -fit.y * 0.5)
+	parent.add_child(spr)
+
+
+func _add_rect(parent: Node2D, size: Vector2, col: Color, pos: Vector2) -> void:
+	var poly := Polygon2D.new()
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	poly.polygon = PackedVector2Array([
+		Vector2(-hx, -hy), Vector2(hx, -hy), Vector2(hx, hy), Vector2(-hx, hy)
+	])
+	poly.color = col
+	poly.position = pos
+	parent.add_child(poly)
+
+
+func _spawn_blocker_pad(pc: Vector2i) -> Polygon2D:
+	var poly := Polygon2D.new()
+	poly.polygon = _hex_wash_pts
+	poly.color = Color(0.06, 0.05, 0.05, 0.75)
+	poly.position = grid_to_world(pc.x, pc.y)
+	return poly
 
 
 func _cluster_prop_cells(cells: Array) -> Array:
-	## Connected components (one server rect → one mesh).
 	var pending: Dictionary = {}
 	for c in cells:
 		if typeof(c) != TYPE_VECTOR2I:
@@ -920,29 +867,19 @@ func _cluster_prop_cells(cells: Array) -> Array:
 	return clusters
 
 
-## Axial neighbor steps (same order as server cubeAxialSteps).
 const _AXIAL_STEPS: Array[Vector2i] = [
 	Vector2i(1, 0), Vector2i(1, -1), Vector2i(0, -1),
 	Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1),
 ]
-## Invariant: prop mesh must stay inside its occupied hexes — never spill onto empty neighbors.
-## Scale target = footprint flats * this factor (< 1 leaves a margin at the hex border).
-## Blocks/block_wall: ~30% smaller than prior 0.92.
-const PROP_FIT := 0.64
-## Cars: rectangular GLB in a hex parallelogram — keep mesh on blocked cells.
-const PROP_FIT_CAR := 0.85 ## +10% vs 0.77
-## block_wall: upper block sinks this fraction of AABB height so it rests on concrete, not rebar hooks.
-const BLOCK_STACK_NEST := 0.30
 
 
 func _prop_kind_footprint(kind: String) -> Vector2i:
 	if kind == "car":
-		return Vector2i(5, 2) # same as server; mesh scale uses this × hex_span × PROP_FIT_CAR
-	return Vector2i(2, 1) # block / block_wall / half
+		return Vector2i(5, 2)
+	return Vector2i(2, 1)
 
 
 func _axial_to_ij(ax: Vector2i, origin: Vector2i, sl: Vector2i, sw: Vector2i) -> Vector2i:
-	## Solve ax = origin + i*sl + j*sw in axial coords (det ±1 for neighbor steps).
 	var dq := ax.x - origin.x
 	var dr := ax.y - origin.y
 	var det := sl.x * sw.y - sw.x * sl.y
@@ -980,7 +917,6 @@ func _fits_axial_rect(axials: Array[Vector2i], sl: Vector2i, sw: Vector2i, lengt
 
 
 func _prop_long_step(axials: Array[Vector2i], want_len: int, want_wid: int) -> Vector2i:
-	## Facing from true hex parallelogram (not axial "dot" — that mis-reads width).
 	for i in _AXIAL_STEPS.size():
 		var sl: Vector2i = _AXIAL_STEPS[i]
 		var sw: Vector2i = _AXIAL_STEPS[(i + 1) % _AXIAL_STEPS.size()]
@@ -1005,7 +941,6 @@ func _rect_cells_from(start_ax: Vector2i, sl: Vector2i, sw: Vector2i, length: in
 
 
 func _extract_kind_rects(cluster: Array, want_len: int, want_wid: int) -> Array:
-	## Pull exact kind-sized parallelograms out of a connected blob (merged props).
 	var pending: Dictionary = {}
 	for c in cluster:
 		if typeof(c) != TYPE_VECTOR2I:
@@ -1042,36 +977,11 @@ func _extract_kind_rects(cluster: Array, want_len: int, want_wid: int) -> Array:
 			if found:
 				break
 		if not found:
-			## Leftover cells remain in `_walls` (still block pathfind). Caller marks them.
 			break
 	return rects
 
 
-func _prop_mesh_aabb(root: Node3D) -> AABB:
-	## Merged mesh AABB in root-local space (reads real GLB size).
-	var merged := AABB()
-	var has := false
-	for child in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or mi.mesh == null:
-			continue
-		var xf := Transform3D.IDENTITY
-		var n: Node = mi
-		while n != null and n != root:
-			if n is Node3D:
-				xf = (n as Node3D).transform * xf
-			n = n.get_parent()
-		var ab: AABB = xf * mi.mesh.get_aabb()
-		if not has:
-			merged = ab
-			has = true
-		else:
-			merged = merged.merge(ab)
-	return merged if has else AABB(Vector3.ZERO, Vector3.ONE)
-
-
-func _spawn_prop_cluster(kind: String, cluster: Array) -> Node3D:
-	## Footprint from kind; scale from mesh AABB. block_wall = two blocks stacked (tier full).
+func _spawn_prop_cluster(kind: String, cluster: Array) -> Node2D:
 	if cluster.is_empty():
 		return null
 	var use_car := kind == "car"
@@ -1083,74 +993,50 @@ func _spawn_prop_cluster(kind: String, cluster: Array) -> Node3D:
 	var want_wid := fp.y
 	if cluster.size() != want_len * want_wid:
 		return null
-	var mid := Vector3.ZERO
+	var mid := Vector2.ZERO
 	var axials: Array[Vector2i] = []
+	var max_y := -INF
 	for c in cluster:
 		var cell: Vector2i = c
-		mid += grid_to_world(cell.x, cell.y)
+		var wpos := grid_to_world(cell.x, cell.y)
+		mid += wpos
+		max_y = maxf(max_y, wpos.y)
 		axials.append(ZZLos.offset_to_axial(cell.x, cell.y))
 	mid /= float(cluster.size())
-	mid.y = 0.0
 	var step_l := _prop_long_step(axials, want_len, want_wid)
 	var fit := PROP_FIT_CAR if use_car else PROP_FIT
-	## One flat-to-flat step × fit; mesh box = want_len × want_wid of those steps.
-	var hex_span := HEX_SIZE * sqrt(3.0) * fit
+	var hex_span := HEX_TILE_H * fit
 	var len_span := float(want_len) * hex_span
 	var wid_span := float(want_wid) * hex_span
 	var o0 := ZZLos.axial_to_offset(0, 0)
 	var o1 := ZZLos.axial_to_offset(step_l.x, step_l.y)
 	var dir := grid_to_world(o1.x, o1.y) - grid_to_world(o0.x, o0.y)
-	dir.y = 0.0
 	if dir.length_squared() < 0.0001:
-		dir = Vector3(0, 0, 1)
+		dir = Vector2(1, 0)
 	else:
 		dir = dir.normalized()
-	var scene: PackedScene = HALF_CAR_SCENE if use_car else HALF_BLOCK_SCENE
-	var probe := scene.instantiate() as Node3D
-	if probe == null:
-		return null
-	var ab := _prop_mesh_aabb(probe)
-	probe.free()
-	## block.glb long=Z. car.glb is ~cube — keep length on local X (scale.x = len).
-	var model_len := ab.size.x if use_car else ab.size.z
-	var model_wid := ab.size.z if use_car else ab.size.x
-	var model_h := maxf(ab.size.y, 0.01)
-	var s_len := len_span / maxf(model_len, 0.01)
-	var s_wid := wid_span / maxf(model_wid, 0.01)
-	var s_y := (s_len + s_wid) * 0.5
-	## Align length axis with footprint: car local +X, block local +Z.
-	var yaw := rad_to_deg(atan2(dir.x, dir.z))
+	var root := Node2D.new()
+	## Y-sort by the south edge; visual/shadow pivot stays at footprint base center.
+	root.position = Vector2(mid.x, max_y)
+	root.set_meta("zz_cover_base", mid)
+	var low := kind == "half"
+	var tex_path := COVER_LOW_TEX_PATH if low else COVER_HIGH_TEX_PATH
+	var fit_h := 50.0 if low else 110.0
+	var sprite_fit := Vector2(maxf(len_span, HEX_TILE_W * 0.7), fit_h if not use_car else maxf(fit_h, wid_span + 40.0))
 	if use_car:
-		yaw -= 90.0
-	var root := Node3D.new()
-	root.position = mid
-	root.rotation_degrees.y = yaw
-	var layers := 2 if is_wall else 1
-	## Full AABB includes rebar loops; nest upper block so it sits on the slab, not on hooks.
-	var stack_step := model_h * s_y * (1.0 - BLOCK_STACK_NEST) if is_wall else model_h * s_y
-	for i in layers:
-		var piece := scene.instantiate() as Node3D
-		if piece == null:
-			continue
-		if use_car:
-			piece.scale = Vector3(s_len, s_y, s_wid)
-		else:
-			piece.scale = Vector3(s_wid, s_y, s_len)
-		piece.position.y = float(i) * stack_step - ab.position.y * s_y
-		root.add_child(piece)
-	_enable_mesh_shadows(root)
+		sprite_fit = Vector2(maxf(len_span, HEX_TILE_W), maxf(110.0, wid_span + 36.0))
+	## Sprite is authored with base at canvas bottom; offset so base sits on `mid`
+	## while the node Y used for sort remains the south edge.
+	var pivot := Node2D.new()
+	pivot.name = "CoverPivot"
+	pivot.position = Vector2(0.0, mid.y - max_y)
+	root.add_child(pivot)
+	_add_cover_sprite(pivot, tex_path, sprite_fit)
 	return root
 
 
-func _enable_mesh_shadows(node: Node) -> void:
-	if node is GeometryInstance3D:
-		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	for c in node.get_children():
-		_enable_mesh_shadows(c)
-
-
 func _unhandled_input(event: InputEvent) -> void:
-	if not visible:
+	if not is_visible_in_tree():
 		return
 	if event is InputEventMouseMotion:
 		var g := _grid_at_screen((event as InputEventMouseMotion).position)
@@ -1177,9 +1063,8 @@ func _grid_at_screen(screen_pos: Vector2) -> Vector2i:
 	var g := world_to_grid(ground)
 	if not in_bounds(g):
 		return Vector2i(-1, -1)
-	# Accept anything near a real hex center (incl. outer half of border cells).
 	var c := grid_to_world(g.x, g.y)
-	var max_d := HEX_SIZE * 1.75
+	var max_d := HEX_TILE_W * 0.9
 	if _flat_dist_sq(c, ground) > max_d * max_d:
 		return Vector2i(-1, -1)
 	return g

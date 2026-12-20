@@ -1,49 +1,45 @@
 ﻿extends Node
 
-## Zoom bounds (both pinned to ORTHO_SIZE_FIXED while wheel zoom is off).
-var _ortho_size_min := 19.6
-var _ortho_size_max := 19.6
-const ZOOM_STEP := 0.08
-const PAN_KEY_SPEED := 18.0 # world units / sec
-## Classic 2:1 isometric: arctan(0.5) ≈ 26.565° (alt. geometric iso −30°).
-const CAM_PITCH_DEG := -26.565
-## Yaw 0: map axes align with screen (rectangle). Non-zero yaw turns the field into a diamond.
-const CAM_YAW_DEG := 0.0
-const CAM_HEIGHT := 28.0
-## Fixed ortho height ≈ old 42×36 “full map” zoom — unit size stays put; grid 72×62
-## tuned for ~1:1 ground with 4K bg on 1440p. No fit-to-entire-map. Wheel zoom off.
-const ORTHO_SIZE_FIXED := 19.6
-const ORTHO_WHEEL_ZOOM := false
-## Fallback if chat dock rect is not ready yet.
-const CHAT_BOTTOM_FRAC := 0.28
-## Extra gap above the real chat/players strip so the map does not sit under it.
-const CHAT_PAD_PX := 2.0
-## Max black void above the north edge of the map when panning up (viewport-px).
-const TOP_VOID_MAX_PX := 50.0
-## Max black void past left/right map edge when map is wider than the screen (viewport-px).
-const SIDE_VOID_MAX_PX := 100.0
+const ZOOM_DEFAULT := 1.15
+const ZOOM_OVERVIEW := 0.7
+const ZOOM_TWEEN_SEC := 0.16
+const PAN_KEY_SPEED := 420.0 ## world px / sec at zoom 1
+const RMB_DRAG_PX := 6.0
+var edge_padding := 0.0
+@export var padding_top: float = 110.0 ## screen/canvas px
 
-## Battle-only ortho camera. Lobby/login must NEVER make this current.
-@onready var battle_camera: Camera3D = $Camera3D
-@onready var world: Node3D = $World
+## Battle-only Camera2D. Lobby/login must NEVER make this current.
+@onready var battle_camera: Camera2D = $Camera2D
+@onready var world: Node2D = $World
 @onready var grid: ZZGridView = $World/Grid
-@onready var units: Node3D = $World/Units
+@onready var units: Node2D = $World/Grid/EntitiesYSort/Units
 @onready var ui: ZZAppUI = $UI
 @onready var ws: ZZWSClient = $WSClient
 @onready var battle: ZZBattleController = $BattleController
 
 var _panning := false
 var _pan_last_screen := Vector2.ZERO
-var _focus := Vector3.ZERO
-## Battle-only 3D environment (charcoal void). Detached outside battle.
-var _battle_world_env: WorldEnvironment
-var _battle_environment: Environment
+var _focus := Vector2.ZERO
+var _zoom_level := ZOOM_DEFAULT
+var _zoom_overview := false
+var _zoom_tween: Tween
+var _rmb_armed := false
+var _rmb_dragged := false
+var _rmb_press_screen := Vector2.ZERO
+var _zoom_anchor_screen := Vector2.ZERO
+var _zoom_anchor_world := Vector2.ZERO
 
 
 func _ready() -> void:
 	_apply_window_fill()
-	_ensure_environment()
-	battle.setup(ws, grid, units)
+	if units == null:
+		units = grid.get_node_or_null("EntitiesYSort/Units") as Node2D
+	if units == null:
+		units = grid.get_node_or_null("Units") as Node2D
+	## Spawn onto EntitiesYSort so unit feet Y-sort with cover sprites.
+	var ysort := grid.get_node_or_null("EntitiesYSort") as Node2D
+	var fx := grid.get_node_or_null("FXLayer") as Node2D
+	battle.setup(ws, grid, ysort if ysort != null else units, fx)
 	_setup_battle_camera()
 	_fit_camera_to_map()
 	_set_battle_view_active(false)
@@ -142,94 +138,26 @@ func _apply_window_fill() -> void:
 	w.content_scale_size = Vector2i(1280, 720)
 
 
-func _ensure_environment() -> void:
-	## Battle Environment — re-apply each boot so shadow tweaks stick (lobby stays untouched).
-	if _battle_environment == null:
-		_battle_environment = Environment.new()
-	var env := _battle_environment
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.11, 0.10, 0.09)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	## Wasteland bounce — readable shade without flattening key light.
-	## Tune energy ~0.20–0.32 (higher = flatter umbra).
-	env.ambient_light_color = Color(0.70, 0.60, 0.48)
-	env.ambient_light_energy = 0.26
-	env.fog_enabled = false
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.ssao_enabled = true
-	env.ssao_radius = 1.4
-	env.ssao_intensity = 1.02
-	if has_node("WorldEnvironment"):
-		_battle_world_env = $WorldEnvironment
-	else:
-		_battle_world_env = WorldEnvironment.new()
-		_battle_world_env.name = "WorldEnvironment"
-		add_child(_battle_world_env)
-	# Inactive outside battle — no shared clear color with lobby/login.
-	_battle_world_env.environment = null
-	if has_node("DirectionalLight3D"):
-		var sun: DirectionalLight3D = $DirectionalLight3D
-		## Dust-warm key. Tune energy ~1.0–1.25 (higher = harder glare).
-		sun.light_color = Color(1.0, 0.91, 0.74)
-		sun.light_energy = 1.12
-		sun.shadow_enabled = true
-		sun.shadow_opacity = 1.0
-		sun.shadow_blur = 2.0
-		sun.shadow_bias = 0.03
-		sun.shadow_normal_bias = 1.5
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		sun.directional_shadow_blend_splits = true
-	_ensure_battle_fill_light()
-
-
-func _ensure_battle_fill_light() -> void:
-	## Soft opposite bounce for shade readability (no shadows).
-	var fill := get_node_or_null("FillLight3D") as DirectionalLight3D
-	if fill == null:
-		fill = DirectionalLight3D.new()
-		fill.name = "FillLight3D"
-		add_child(fill)
-	fill.rotation_degrees = Vector3(-25, -130, 0)
-	## Tune energy ~0.15–0.28.
-	fill.light_color = Color(0.82, 0.72, 0.58)
-	fill.light_energy = 0.22
-	fill.shadow_enabled = false
-	var rim := get_node_or_null("RimLight3D") as DirectionalLight3D
-	if rim == null:
-		rim = DirectionalLight3D.new()
-		rim.name = "RimLight3D"
-		add_child(rim)
-	rim.rotation_degrees = Vector3(-10, 160, 0)
-	## Tune energy ~0.08–0.18 (higher = brighter edge rim).
-	rim.light_color = Color(0.96, 0.92, 0.86)
-	rim.light_energy = 0.12
-	rim.shadow_enabled = false
-
-
 func _set_battle_view_active(active: bool) -> void:
-	## Single switch: battle camera + void env + world. Off = pure 2D lobby/login.
+	## Single switch: battle camera + world. Off = pure 2D lobby/login.
 	world.visible = active
-	if _battle_world_env != null:
-		_battle_world_env.environment = _battle_environment if active else null
 	if active:
+		battle_camera.enabled = true
 		battle_camera.make_current()
 	else:
-		battle_camera.current = false
+		battle_camera.enabled = false
 
 
 func _setup_battle_camera() -> void:
-	battle_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	_refresh_ortho_zoom_limits()
-	battle_camera.size = ORTHO_SIZE_FIXED
-	battle_camera.near = 0.05
-	battle_camera.far = 200.0
-	battle_camera.rotation_degrees = Vector3(CAM_PITCH_DEG, CAM_YAW_DEG, 0.0)
-	battle_camera.current = false
+	_zoom_level = ZOOM_DEFAULT
+	_zoom_overview = false
+	ZZBattleCameraRig.setup(battle_camera)
+	battle_camera.zoom = Vector2(ZOOM_DEFAULT, ZOOM_DEFAULT)
 
 
 func _on_continue(nick: String) -> void:
 	battle.set_local_nick(nick)
-	ui.set_room_players([nick])
+	ui.set_room_players([nick], [])
 	var ok: bool = await battle.connect_and_join_lobby(nick)
 	if not ok:
 		ui.show_login(false)
@@ -280,44 +208,34 @@ func _on_battle_started() -> void:
 func _on_viewport_size_changed() -> void:
 	if not world.visible or not battle.in_battle:
 		return
-	_refresh_ortho_zoom_limits()
-	battle_camera.size = ORTHO_SIZE_FIXED
 	_clamp_focus()
 	_apply_camera_from_focus()
 
 
 func _fit_camera_to_map() -> void:
-	## Fixed unit scale (ORTHO_SIZE_FIXED); pan over the map — no fit-to-entire-grid.
-	_refresh_ortho_zoom_limits()
-	battle_camera.size = ORTHO_SIZE_FIXED
+	## Combat zoom; pan over the map — no fit-to-entire-grid.
+	_kill_zoom_tween()
+	_zoom_overview = false
+	_zoom_level = ZOOM_DEFAULT
+	battle_camera.zoom = Vector2(ZOOM_DEFAULT, ZOOM_DEFAULT)
 	var center := grid.map_center()
-	var player := grid.grid_to_world(battle.local_pos.x, battle.local_pos.y)
+	var player := ZZBattleCameraRig.focus_hex(grid, battle.local_pos)
 	_focus = player.lerp(center, 0.28)
-	_focus.y = 0.0
-	_focus += Vector3.RIGHT * minf(grid.map_extents().x * 0.06, 2.5)
 	_clamp_focus()
 	_apply_camera_from_focus()
 
 
-func _refresh_ortho_zoom_limits() -> void:
-	## Size is fixed — not derived from map extents (larger grids just pan more).
-	_ortho_size_min = ORTHO_SIZE_FIXED
-	_ortho_size_max = ORTHO_SIZE_FIXED
-
-
 func _ui_to_viewport(ui_pos: Vector2) -> Vector2:
-	## Canvas Control → то же пространство, что Camera3D.project_ray / unproject.
-	## canvas_transform учитывает stretch canvas_items (окно и fullscreen).
+	## Canvas Control → viewport (Camera2D canvas). Stretch canvas_items included.
 	var xf := get_viewport().get_canvas_transform()
 	return xf.affine_inverse() * ui_pos
 
 
-func _world_to_ui(world: Vector3) -> Vector2:
-	## 3D world → canvas coords for Control overlays (dossier).
+func _world_to_ui(world_pos: Vector2) -> Vector2:
+	## 2D world → viewport/canvas coords for Control overlays (dossier).
 	if battle_camera == null:
 		return Vector2.ZERO
-	var vp_pos := battle_camera.unproject_position(world)
-	return get_viewport().get_canvas_transform() * vp_pos
+	return get_viewport().get_canvas_transform() * world_pos
 
 
 func _on_enemy_dossier_changed(payload: Dictionary) -> void:
@@ -328,56 +246,78 @@ func _on_enemy_dossier_changed(payload: Dictionary) -> void:
 	if typeof(pd) != TYPE_DICTIONARY or (pd as Dictionary).is_empty():
 		ui.hide_enemy_dossier()
 		return
-	var world_v: Variant = payload.get("world_pos", Vector3.ZERO)
-	var world_pos: Vector3 = world_v if typeof(world_v) == TYPE_VECTOR3 else Vector3.ZERO
+	var world_v: Variant = payload.get("world_pos", Vector2.ZERO)
+	var world_pos: Vector2 = world_v if typeof(world_v) == TYPE_VECTOR2 else Vector2.ZERO
 	var canvas_anchor := _world_to_ui(world_pos)
 	var shooter_v: Variant = payload.get("shooter_world_pos", world_pos)
-	var shooter_world: Vector3 = shooter_v if typeof(shooter_v) == TYPE_VECTOR3 else world_pos
+	var shooter_world: Vector2 = shooter_v if typeof(shooter_v) == TYPE_VECTOR2 else world_pos
 	var canvas_shooter := _world_to_ui(shooter_world)
 	ui.show_enemy_dossier(pd as Dictionary, canvas_anchor, canvas_shooter)
 
 
-func _chat_band_top_y() -> float:
-	## Реальный верх полосы чата/игроков (get_global_rect), в coords камеры.
-	var vp := get_viewport().get_visible_rect()
-	var top_ui := INF
-	var found := false
-	if ui != null and ui.chat_dock != null and ui.chat_dock.visible:
-		top_ui = minf(top_ui, ui.chat_dock.get_global_rect().position.y)
-		found = true
-	if not found:
-		return vp.position.y + vp.size.y * (1.0 - CHAT_BOTTOM_FRAC)
-	return _ui_to_viewport(Vector2(0.0, top_ui)).y
-
-
-func _chat_strip_top_y() -> float:
-	## Низ playable: верх чата минус небольшой зазор (карта не под UI).
-	return _chat_band_top_y() - CHAT_PAD_PX
-
-
-func _chat_bottom_frac() -> float:
-	var vp := get_viewport().get_visible_rect()
-	if vp.size.y < 1.0:
-		return CHAT_BOTTOM_FRAC
-	var reserved := (vp.position.y + vp.size.y) - _chat_strip_top_y()
-	# Compact corner chat (~150px) — don't reserve a full HUD strip.
-	return clampf(reserved / vp.size.y, 0.10, 0.28)
-
-
 func _apply_camera_from_focus() -> void:
-	# Fixed Fallout-like angle: place camera along -forward from focus.
-	var basis := Basis.from_euler(Vector3(deg_to_rad(CAM_PITCH_DEG), deg_to_rad(CAM_YAW_DEG), 0.0))
-	var forward := -basis.z.normalized()
-	# Shift look-target toward screen-down so the playable map sits above the chat HUD.
-	var screen_up := basis.y
-	screen_up.y = 0.0
-	var focus_view := _focus
-	var chat_frac := _chat_bottom_frac()
-	if screen_up.length_squared() > 0.0001:
-		screen_up = screen_up.normalized()
-		focus_view -= screen_up * (battle_camera.size * chat_frac)
-	battle_camera.global_position = focus_view - forward * CAM_HEIGHT
-	battle_camera.rotation_degrees = Vector3(CAM_PITCH_DEG, CAM_YAW_DEG, 0.0)
+	ZZBattleCameraRig.apply(battle_camera, _focus, _zoom_level)
+	if grid != null:
+		ZZBattleCameraRig.sync_limits(
+			battle_camera, grid.ground_world_rect(), _viewport_size(), _zoom_level, edge_padding, padding_top
+		)
+		grid.sync_void_mask(ZZBattleCameraRig.view_world_rect(battle_camera, _viewport_size(), _zoom_level))
+
+
+func _viewport_size() -> Vector2:
+	return get_viewport().get_visible_rect().size
+
+
+func _screen_to_world(screen_pos: Vector2) -> Vector2:
+	return get_viewport().get_canvas_transform().affine_inverse() * screen_pos
+
+
+func _clamp_focus() -> void:
+	if grid == null:
+		return
+	_focus = ZZBattleCameraRig.clamp_camera_to_ground(
+		_focus, grid.ground_world_rect(), _viewport_size(), _zoom_level, edge_padding, padding_top
+	)
+
+
+func _kill_zoom_tween() -> void:
+	if _zoom_tween != null and is_instance_valid(_zoom_tween):
+		_zoom_tween.kill()
+	_zoom_tween = null
+
+
+func _set_zoom_overview(overview: bool, screen_pos: Vector2) -> void:
+	if overview == _zoom_overview and _zoom_tween == null:
+		return
+	_zoom_overview = overview
+	var target := ZOOM_OVERVIEW if overview else ZOOM_DEFAULT
+	_zoom_anchor_screen = screen_pos
+	_apply_camera_from_focus()
+	_zoom_anchor_world = _screen_to_world(screen_pos)
+	_kill_zoom_tween()
+	_zoom_tween = create_tween()
+	_zoom_tween.tween_method(_tween_zoom_step, _zoom_level, target, ZOOM_TWEEN_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_zoom_tween.finished.connect(_on_zoom_tween_finished, CONNECT_ONE_SHOT)
+
+
+func _tween_zoom_step(z: float) -> void:
+	_zoom_level = z
+	_apply_camera_from_focus()
+	var now := _screen_to_world(_zoom_anchor_screen)
+	_focus += _zoom_anchor_world - now
+	_clamp_focus()
+	_apply_camera_from_focus()
+
+
+func _on_zoom_tween_finished() -> void:
+	_zoom_tween = null
+	_zoom_level = ZOOM_OVERVIEW if _zoom_overview else ZOOM_DEFAULT
+	_clamp_focus()
+	_apply_camera_from_focus()
+
+
+func _toggle_zoom_mode(screen_pos: Vector2) -> void:
+	_set_zoom_overview(not _zoom_overview, screen_pos)
 
 
 func _process(delta: float) -> void:
@@ -393,7 +333,7 @@ func _process(delta: float) -> void:
 	if Input.is_action_pressed("ui_down") or Input.is_key_pressed(KEY_S):
 		dir.y += 1.0
 	if dir != Vector2.ZERO:
-		_pan_focus(dir.normalized() * PAN_KEY_SPEED * delta * (battle_camera.size / maxf(_ortho_size_min, 0.01)))
+		_pan_focus(dir.normalized() * PAN_KEY_SPEED * delta / maxf(_zoom_level, 0.01))
 		_clamp_focus()
 		_apply_camera_from_focus()
 
@@ -401,161 +341,75 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not world.visible or not battle.in_battle:
 		return
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo and key.keycode == KEY_TAB:
+			var fo := get_viewport().gui_get_focus_owner()
+			if fo is LineEdit or fo is TextEdit:
+				return
+			_toggle_zoom_mode(get_viewport().get_mouse_position())
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
+		if mb.button_index == MOUSE_BUTTON_MIDDLE:
 			if mb.pressed:
 				_panning = true
 				_pan_last_screen = mb.position
 				get_viewport().set_input_as_handled()
 			else:
 				_panning = false
+				_clamp_focus()
+				_apply_camera_from_focus()
 				get_viewport().set_input_as_handled()
 			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_rmb_armed = true
+				_rmb_dragged = false
+				_rmb_press_screen = mb.position
+				_pan_last_screen = mb.position
+			else:
+				_rmb_armed = false
+				_panning = false
+				_clamp_focus()
+				_apply_camera_from_focus()
+			get_viewport().set_input_as_handled()
+			return
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			if ORTHO_WHEEL_ZOOM:
-				_zoom(1.0 / (1.0 + ZOOM_STEP))
+			## Wheel toward / up → combat zoom.
+			_set_zoom_overview(false, mb.position)
 			get_viewport().set_input_as_handled()
 			return
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			if ORTHO_WHEEL_ZOOM:
-				_zoom(1.0 + ZOOM_STEP)
+			## Wheel away / down → overview.
+			_set_zoom_overview(true, mb.position)
 			get_viewport().set_input_as_handled()
 			return
-	if event is InputEventMouseMotion and _panning:
+	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		var delta_screen := mm.position - _pan_last_screen
-		_pan_last_screen = mm.position
-		# Drag map with cursor: screen right → world along camera right, screen up → along camera "up" on XZ.
-		var right := battle_camera.global_transform.basis.x
-		var up := battle_camera.global_transform.basis.y
-		right.y = 0.0
-		up.y = 0.0
-		if right.length_squared() > 0.0001:
-			right = right.normalized()
-		if up.length_squared() > 0.0001:
-			up = up.normalized()
-		var scale := battle_camera.size / maxf(get_viewport().get_visible_rect().size.y, 1.0)
-		_focus -= right * delta_screen.x * scale
-		_focus += up * delta_screen.y * scale
-		_clamp_focus()
-		_apply_camera_from_focus()
-		get_viewport().set_input_as_handled()
+		if _rmb_armed and not _rmb_dragged:
+			if mm.position.distance_to(_rmb_press_screen) >= RMB_DRAG_PX:
+				_rmb_dragged = true
+				_panning = true
+				_pan_last_screen = mm.position
+		if _panning:
+			var delta_screen := mm.position - _pan_last_screen
+			_pan_last_screen = mm.position
+			## Drag map with cursor: screen delta / zoom → world.
+			_focus -= delta_screen / maxf(_zoom_level, 0.01)
+			_clamp_focus()
+			_apply_camera_from_focus()
+			get_viewport().set_input_as_handled()
 
 
-func _pan_focus(delta_xz: Vector2) -> void:
-	var right := battle_camera.global_transform.basis.x
-	var forward := -battle_camera.global_transform.basis.z
-	right.y = 0.0
-	forward.y = 0.0
-	if right.length_squared() > 0.0001:
-		right = right.normalized()
-	if forward.length_squared() > 0.0001:
-		forward = forward.normalized()
-	# WASD: A/D along right, W/S along forward on ground.
-	_focus += right * delta_xz.x + forward * (-delta_xz.y)
+func _pan_focus(delta_xy: Vector2) -> void:
+	_focus += delta_xy
 
 
-func _zoom(factor: float) -> void:
-	battle_camera.size = clampf(battle_camera.size * factor, _ortho_size_min, _ortho_size_max)
-	_clamp_focus()
+func _world_to_viewport(world_pos: Vector2) -> Vector2:
 	_apply_camera_from_focus()
-
-
-func _ground_at_screen(screen_pos: Vector2) -> Vector3:
-	var from := battle_camera.project_ray_origin(screen_pos)
-	var dir := battle_camera.project_ray_normal(screen_pos)
-	if absf(dir.y) < 0.0001:
-		return Vector3(from.x, 0.0, from.z)
-	var t := (0.0 - from.y) / dir.y
-	return from + dir * t
-
-
-func _map_dirt_half_ext() -> Vector3:
-	## Half-size of the visible dirt bed (plane = ext * 2.02).
-	var e := grid.map_extents()
-	return Vector3(e.x * 1.01, 0.0, e.z * 1.01)
-
-
-func _map_dirt_south_z() -> float:
-	return grid.map_center().z + _map_dirt_half_ext().z
-
-
-func _map_dirt_north_z() -> float:
-	return grid.map_center().z - _map_dirt_half_ext().z
-
-
-func _map_dirt_west_x() -> float:
-	return grid.map_center().x - _map_dirt_half_ext().x
-
-
-func _map_dirt_east_x() -> float:
-	return grid.map_center().x + _map_dirt_half_ext().x
-
-
-func _clamp_focus() -> void:
-	## Упоры (зум не меняем):
-	## вертикаль — чат/верх; горизонталь — центр если карта уже экрана, иначе void ≤ SIDE_VOID.
-	## Считаем по земле (лучи); UI→viewport через _ui_to_viewport.
-	_focus.y = 0.0
-	var vp := get_viewport().get_visible_rect()
-	var mid_x := vp.position.x + vp.size.x * 0.5
-	var chat_limit_y := _chat_strip_top_y()
-	var top_limit_y := vp.position.y + TOP_VOID_MAX_PX
-	var mid_y := (vp.position.y + chat_limit_y) * 0.5
-	var left_x := vp.position.x
-	var right_x := vp.position.x + vp.size.x
-	var basis := Basis.from_euler(Vector3(deg_to_rad(CAM_PITCH_DEG), deg_to_rad(CAM_YAW_DEG), 0.0))
-	var screen_up := basis.y
-	screen_up.y = 0.0
-	var screen_right := basis.x
-	screen_right.y = 0.0
-	if screen_up.length_squared() < 0.0001 or screen_right.length_squared() < 0.0001:
-		return
-	screen_up = screen_up.normalized()
-	screen_right = screen_right.normalized()
-	var map_south_z := _map_dirt_south_z()
-	var map_north_z := _map_dirt_north_z()
-	var map_west_x := _map_dirt_west_x()
-	var map_east_x := _map_dirt_east_x()
-	var map_w := map_east_x - map_west_x
-	var map_cx := grid.map_center().x
-	for _i in 12:
-		_apply_camera_from_focus()
-		var dx := 0.0
-		var dz := 0.0
-		# --- вертикаль ---
-		var z_chat := _ground_at_screen(Vector2(mid_x, chat_limit_y)).z
-		var excess_south := z_chat - map_south_z
-		if excess_south > 0.02:
-			dz += excess_south
-		var z_top := _ground_at_screen(Vector2(mid_x, top_limit_y)).z
-		var excess_north := map_north_z - z_top
-		if excess_north > 0.02:
-			dz -= excess_north
-		# --- горизонталь ---
-		var x_view_l := _ground_at_screen(Vector2(left_x, mid_y)).x
-		var x_view_r := _ground_at_screen(Vector2(right_x, mid_y)).x
-		var view_w := absf(x_view_r - x_view_l)
-		if view_w >= map_w - 0.05:
-			# Карта уже экрана — только центр, сдвиг влево/вправо запрещён.
-			var view_cx := (x_view_l + x_view_r) * 0.5
-			dx = map_cx - view_cx
-		else:
-			# Карта шире — void у каждого края ≤ SIDE_VOID_MAX_PX.
-			var x_lim_l := _ground_at_screen(Vector2(left_x + SIDE_VOID_MAX_PX, mid_y)).x
-			var excess_west := map_west_x - x_lim_l
-			if excess_west > 0.02:
-				dx += excess_west # карта уехала вправо → взгляд восточнее
-			var x_lim_r := _ground_at_screen(Vector2(right_x - SIDE_VOID_MAX_PX, mid_y)).x
-			var excess_east := x_lim_r - map_east_x
-			if excess_east > 0.02:
-				dx -= excess_east # карта уехала влево → взгляд западнее
-		if absf(dx) <= 0.02 and absf(dz) <= 0.02:
-			break
-		_focus += screen_right * dx + screen_up * dz
-		_focus.y = 0.0
-	_focus.y = 0.0
+	return get_viewport().get_canvas_transform() * world_pos
 
 
 func _refresh_quick_bar() -> void:
@@ -651,6 +505,10 @@ func _refresh_consumable_btns() -> void:
 
 
 func _on_battle_ended(winner_id: String) -> void:
+	_kill_zoom_tween()
+	_panning = false
+	_rmb_armed = false
+	_rmb_dragged = false
 	ui.set_end_enabled(false)
 	ui.set_medkit_enabled(false)
 	ui.set_reload_enabled(false)

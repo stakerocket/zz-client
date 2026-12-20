@@ -412,25 +412,33 @@ corner_radius_bottom_left = 2
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
 
-[node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.894427, 0.447214, 0, -0.447214, 0.894427, 25, 28, 45)
-projection = 1
-size = 8.0
-current = true
+[node name="Camera2D" type="Camera2D" parent="."]
+enabled = false
+zoom = Vector2(1.15, 1.15)
 
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 20, 0)
-shadow_enabled = true
-light_color = Color(1, 0.91, 0.74, 1)
-light_energy = 1.12
-
-[node name="World" type="Node3D" parent="."]
+[node name="World" type="Node2D" parent="."]
 visible = false
 
-[node name="Grid" type="Node3D" parent="World"]
+[node name="Grid" type="Node2D" parent="World"]
+groups=["combat_arena"]
 script = ExtResource("2_grid")
 
-[node name="Units" type="Node3D" parent="World"]
+[node name="GroundLayer" type="Node2D" parent="World/Grid"]
+
+[node name="ShadowsLayer" type="Node2D" parent="World/Grid"]
+
+[node name="HexOverlay" type="Node2D" parent="World/Grid"]
+
+[node name="EntitiesYSort" type="Node2D" parent="World/Grid"]
+y_sort_enabled = true
+
+[node name="Units" type="Node2D" parent="World/Grid/EntitiesYSort"]
+y_sort_enabled = true
+
+[node name="Props" type="Node2D" parent="World/Grid/EntitiesYSort"]
+y_sort_enabled = true
+
+[node name="FXLayer" type="Node2D" parent="World/Grid"]
 
 [node name="WSClient" type="Node" parent="."]
 script = ExtResource("3_ws")
@@ -861,9 +869,9 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_left = -190.0
-offset_top = -132.0
-offset_right = 190.0
+offset_left = -152.0
+offset_top = -108.0
+offset_right = 152.0
 offset_bottom = -6.0
 grow_horizontal = 2
 grow_vertical = 0
@@ -876,29 +884,29 @@ theme_override_constants/separation = 2
 [node name="TopRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 6
+theme_override_constants/separation = 5
 alignment = 0
 
 [node name="VitalCol" type="VBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow"]
-custom_minimum_size = Vector2(78, 0)
+custom_minimum_size = Vector2(62, 0)
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 alignment = 1
 
 [node name="HPRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol"]
 layout_mode = 2
-theme_override_constants/separation = 3
+theme_override_constants/separation = 2
 
 [node name="HPCaption" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow"]
-custom_minimum_size = Vector2(18, 0)
+custom_minimum_size = Vector2(14, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 7
 text = "ХП"
 vertical_alignment = 1
 
 [node name="HPBar" type="ProgressBar" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow"]
-custom_minimum_size = Vector2(0, 10)
+custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -909,26 +917,26 @@ value = 100.0
 show_percentage = false
 
 [node name="HPValue" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow"]
-custom_minimum_size = Vector2(20, 0)
+custom_minimum_size = Vector2(16, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 7
 text = "100"
 horizontal_alignment = 2
 vertical_alignment = 1
 
 [node name="APRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol"]
 layout_mode = 2
-theme_override_constants/separation = 3
+theme_override_constants/separation = 2
 
 [node name="APCaption" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow"]
-custom_minimum_size = Vector2(18, 0)
+custom_minimum_size = Vector2(14, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 7
 text = "ОД"
 vertical_alignment = 1
 
 [node name="APBar" type="ProgressBar" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow"]
-custom_minimum_size = Vector2(0, 10)
+custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -939,9 +947,9 @@ value = 10.0
 show_percentage = false
 
 [node name="APValue" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow"]
-custom_minimum_size = Vector2(20, 0)
+custom_minimum_size = Vector2(16, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 7
 text = "10"
 horizontal_alignment = 2
 vertical_alignment = 1
@@ -949,11 +957,11 @@ vertical_alignment = 1
 [node name="QuickBar" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow"]
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_constants/separation = 3
+theme_override_constants/separation = 2
 alignment = 1
 
 [node name="Quick0" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
-custom_minimum_size = Vector2(52, 56)
+custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
 theme_override_styles/hover = SubResource("StyleBattleSlotHover")
@@ -965,10 +973,10 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 3.0
-offset_top = 3.0
-offset_right = -3.0
-offset_bottom = -3.0
+offset_left = 2.0
+offset_top = 2.0
+offset_right = -2.0
+offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -982,8 +990,8 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -28.0
-offset_top = -14.0
+offset_left = -22.0
+offset_top = -11.0
 offset_right = -2.0
 offset_bottom = -1.0
 grow_horizontal = 0
@@ -991,13 +999,13 @@ grow_vertical = 0
 theme_override_colors/font_color = Color(0.95, 0.93, 0.88, 1)
 theme_override_colors/font_outline_color = Color(0.05, 0.05, 0.05, 0.9)
 theme_override_constants/outline_size = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
 mouse_filter = 2
 
 [node name="Quick1" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
-custom_minimum_size = Vector2(52, 56)
+custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
 theme_override_styles/hover = SubResource("StyleBattleSlotHover")
@@ -1009,10 +1017,10 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 3.0
-offset_top = 3.0
-offset_right = -3.0
-offset_bottom = -3.0
+offset_left = 2.0
+offset_top = 2.0
+offset_right = -2.0
+offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -1026,8 +1034,8 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -28.0
-offset_top = -14.0
+offset_left = -22.0
+offset_top = -11.0
 offset_right = -2.0
 offset_bottom = -1.0
 grow_horizontal = 0
@@ -1035,13 +1043,13 @@ grow_vertical = 0
 theme_override_colors/font_color = Color(0.95, 0.93, 0.88, 1)
 theme_override_colors/font_outline_color = Color(0.05, 0.05, 0.05, 0.9)
 theme_override_constants/outline_size = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
 mouse_filter = 2
 
 [node name="Quick2" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
-custom_minimum_size = Vector2(52, 56)
+custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
 theme_override_styles/hover = SubResource("StyleBattleSlotHover")
@@ -1053,10 +1061,10 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 3.0
-offset_top = 3.0
-offset_right = -3.0
-offset_bottom = -3.0
+offset_left = 2.0
+offset_top = 2.0
+offset_right = -2.0
+offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -1070,8 +1078,8 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -28.0
-offset_top = -14.0
+offset_left = -22.0
+offset_top = -11.0
 offset_right = -2.0
 offset_bottom = -1.0
 grow_horizontal = 0
@@ -1079,13 +1087,13 @@ grow_vertical = 0
 theme_override_colors/font_color = Color(0.95, 0.93, 0.88, 1)
 theme_override_colors/font_outline_color = Color(0.05, 0.05, 0.05, 0.9)
 theme_override_constants/outline_size = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
 mouse_filter = 2
 
 [node name="Quick3" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
-custom_minimum_size = Vector2(52, 56)
+custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
 theme_override_styles/hover = SubResource("StyleBattleSlotHover")
@@ -1097,10 +1105,10 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 3.0
-offset_top = 3.0
-offset_right = -3.0
-offset_bottom = -3.0
+offset_left = 2.0
+offset_top = 2.0
+offset_right = -2.0
+offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -1114,8 +1122,8 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -28.0
-offset_top = -14.0
+offset_left = -22.0
+offset_top = -11.0
 offset_right = -2.0
 offset_bottom = -1.0
 grow_horizontal = 0
@@ -1123,13 +1131,13 @@ grow_vertical = 0
 theme_override_colors/font_color = Color(0.95, 0.93, 0.88, 1)
 theme_override_colors/font_outline_color = Color(0.05, 0.05, 0.05, 0.9)
 theme_override_constants/outline_size = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
 mouse_filter = 2
 
 [node name="BattleInvBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow"]
-custom_minimum_size = Vector2(28, 56)
+custom_minimum_size = Vector2(22, 45)
 layout_mode = 2
 size_flags_vertical = 4
 focus_mode = 0
@@ -1140,7 +1148,7 @@ theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 theme_override_styles/disabled = SubResource("StyleBattleSlot")
 
 [node name="UndoBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow"]
-custom_minimum_size = Vector2(28, 56)
+custom_minimum_size = Vector2(22, 45)
 layout_mode = 2
 size_flags_vertical = 4
 focus_mode = 0
@@ -1154,17 +1162,17 @@ tooltip_text = "Отменить последнее действие"
 [node name="ActionRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 
 [node name="QuickGrid" type="GridContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow"]
-custom_minimum_size = Vector2(60, 60)
+custom_minimum_size = Vector2(48, 48)
 layout_mode = 2
 theme_override_constants/h_separation = 2
 theme_override_constants/v_separation = 2
 columns = 2
 
 [node name="StandBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
-custom_minimum_size = Vector2(28, 28)
+custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -1174,7 +1182,7 @@ theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
 [node name="RunBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
-custom_minimum_size = Vector2(28, 28)
+custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -1184,7 +1192,7 @@ theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
 [node name="SitBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
-custom_minimum_size = Vector2(28, 28)
+custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -1194,7 +1202,7 @@ theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
 [node name="CoverBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
-custom_minimum_size = Vector2(28, 28)
+custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -1204,7 +1212,7 @@ theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
 [node name="WeaponBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow"]
-custom_minimum_size = Vector2(128, 64)
+custom_minimum_size = Vector2(102, 51)
 layout_mode = 2
 size_flags_horizontal = 0
 focus_mode = 0
@@ -1221,13 +1229,13 @@ layout_mode = 1
 anchors_preset = 0
 offset_left = 2.0
 offset_top = 2.0
-offset_right = 72.0
-offset_bottom = 16.0
+offset_right = 58.0
+offset_bottom = 13.0
 theme_override_constants/separation = 1
 mouse_filter = 2
 
 [node name="ReloadIcon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/ReloadRow"]
-custom_minimum_size = Vector2(14, 14)
+custom_minimum_size = Vector2(11, 11)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
@@ -1236,7 +1244,7 @@ stretch_mode = 5
 [node name="ReloadCostLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/ReloadRow"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.92)
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 7
 text = "6 ОД"
 mouse_filter = 2
 
@@ -1247,10 +1255,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -58.0
-offset_top = -16.0
-offset_right = 58.0
-offset_bottom = 14.0
+offset_left = -46.0
+offset_top = -13.0
+offset_right = 46.0
+offset_bottom = 11.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -1264,10 +1272,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -42.0
-offset_top = 14.0
-offset_right = 42.0
-offset_bottom = 26.0
+offset_left = -34.0
+offset_top = 11.0
+offset_right = 34.0
+offset_bottom = 21.0
 grow_horizontal = 2
 grow_vertical = 2
 alignment = 1
@@ -1283,7 +1291,7 @@ mouse_filter = 2
 [node name="AmmoCountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/AmmoRow"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.92)
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 7
 text = "6/30"
 mouse_filter = 2
 
@@ -1292,14 +1300,14 @@ layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_left = 6.0
-offset_top = -13.0
-offset_right = 56.0
+offset_left = 5.0
+offset_top = -10.0
+offset_right = 45.0
 offset_bottom = -1.0
 grow_vertical = 0
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.92)
-theme_override_font_sizes/font_size = 9
-text = "ОД: 3"
+theme_override_font_sizes/font_size = 7
+text = "Од: 3"
 mouse_filter = 2
 
 [node name="ResultOverlay" type="Control" parent="UI/BattleHud"]

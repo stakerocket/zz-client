@@ -103,7 +103,7 @@ var _preview_panel: PanelContainer
 var _preview_host: Control
 var _preview_rect: TextureRect
 var _preview_vp: SubViewport
-var _preview_pivot: Node3D
+var _preview_pivot: Node2D
 var _preview_dragging: bool = false
 var _equip_col: VBoxContainer
 var _quick_box: VBoxContainer
@@ -296,11 +296,10 @@ func _build() -> void:
 	## Viewport outside SubViewportContainer so size is not forced to panel px.
 	_preview_vp = SubViewport.new()
 	_preview_vp.name = "InvPreviewVP"
-	_preview_vp.own_world_3d = true
+	_preview_vp.own_world_3d = false
 	_preview_vp.transparent_bg = false
 	_preview_vp.handle_input_locally = false
 	_preview_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_preview_vp.msaa_3d = Viewport.MSAA_8X
 	_preview_vp.size = PREVIEW_RT
 	add_child(_preview_vp)
 	_preview_rect = TextureRect.new()
@@ -550,13 +549,13 @@ func _on_preview_gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _preview_dragging:
 		var mm := event as InputEventMouseMotion
 		if _preview_pivot != null and is_instance_valid(_preview_pivot):
-			_preview_pivot.rotation.y -= mm.relative.x * PREVIEW_YAW_SENS
+			_preview_pivot.rotation -= mm.relative.x * PREVIEW_YAW_SENS
 		_preview_host.accept_event()
 
 
 func _reset_preview_yaw() -> void:
 	if _preview_pivot != null and is_instance_valid(_preview_pivot):
-		_preview_pivot.rotation = Vector3.ZERO
+		_preview_pivot.rotation = 0.0
 	_preview_dragging = false
 
 
@@ -826,82 +825,26 @@ func _ensure_preview() -> void:
 		return
 	for c in _preview_vp.get_children():
 		c.queue_free()
-	_preview_vp.positional_shadow_atlas_size = 2048
-	var world := Node3D.new()
+	var world := Node2D.new()
 	_preview_vp.add_child(world)
-	var env_node := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.035, 0.038, 0.045, 1.0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.48, 0.50, 0.56)
-	env.ambient_light_energy = 0.38
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env_node.environment = env
-	world.add_child(env_node)
-	## Studio key: front-high, slight bias (~28°). Side key (~90°) hides half the mesh.
-	## Camera looks −Z from +Z; identity light also −Z = front. Pitch down + small yaw.
-	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-42, 28, 0)
-	key.light_color = Color(1.0, 0.97, 0.92)
-	key.light_energy = 1.05
-	key.shadow_enabled = true
-	key.shadow_blur = 1.8
-	key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	world.add_child(key)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-18, -40, 0)
-	fill.light_color = Color(0.72, 0.78, 0.92)
-	fill.light_energy = 0.48
-	fill.shadow_enabled = false
-	world.add_child(fill)
-	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-12, 165, 0)
-	rim.light_color = Color(0.95, 0.92, 0.88)
-	rim.light_energy = 0.30
-	rim.shadow_enabled = false
-	world.add_child(rim)
+	var bg := ColorRect.new()
+	bg.color = Color(0.035, 0.038, 0.045, 1.0)
+	bg.size = Vector2(PREVIEW_RT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	world.add_child(bg)
 	## Pivot: drag-yaw; reset to 0 every inventory open.
-	_preview_pivot = Node3D.new()
+	_preview_pivot = Node2D.new()
 	_preview_pivot.name = "PreviewPivot"
-	_preview_pivot.position = Vector3(0.0, PREVIEW_PIVOT_Y, 0.0)
+	_preview_pivot.position = Vector2(float(PREVIEW_RT.x) * 0.5, float(PREVIEW_RT.y) * 0.78)
 	world.add_child(_preview_pivot)
-	_preview_pivot.add_child(_make_preview_platform())
 	_unit = ZZUnitView.new()
 	_preview_pivot.add_child(_unit)
-	## Feet on pedestal top (sink so boots plant on the slab).
-	_unit.position = Vector3(0.0, PREVIEW_PLATFORM_H - PREVIEW_UNIT_SINK, 0.0)
+	_unit.position = Vector2.ZERO
+	_unit.scale = Vector2(3.2, 3.2)
 	_unit.setup("preview", _nick if _nick != "" else "—", Color(0.55, 0.5, 0.42))
 	if _unit.get_node_or_null("UnitUI") != null:
 		_unit.get_node("UnitUI").visible = false
-	var cam := Camera3D.new()
-	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
-	cam.fov = 30.0
-	## Camera fixed — raised pivot puts pedestal+unit higher in the pane.
-	cam.position = Vector3(0.0, 1.35, 5.6)
-	cam.current = true
-	world.add_child(cam)
-	cam.look_at(Vector3(0.0, 1.45, 0.0), Vector3.UP)
 	_reset_preview_yaw()
-
-
-func _make_preview_platform() -> Node3D:
-	## Dark metal pedestal (v6). Real directional shadow only — no fake blob.
-	var root := Node3D.new()
-	root.name = "Pedestal"
-	var body := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = PREVIEW_PLATFORM_SIZE
-	body.mesh = box
-	body.position = Vector3(0.0, PREVIEW_PLATFORM_H * 0.5, 0.0)
-	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.10, 0.105, 0.12)
-	mat.metallic = 0.45
-	mat.roughness = 0.72
-	body.material_override = mat
-	root.add_child(body)
-	return root
 
 
 func _refresh() -> void:

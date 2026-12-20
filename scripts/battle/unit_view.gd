@@ -1,28 +1,39 @@
-extends Node3D
+extends Node2D
 class_name ZZUnitView
 
 const MOVE_DURATION := 0.34
-## Run covers hexes 2× faster than walk (same AP timeline feel as 0.5 AP/hex).
 const MOVE_DURATION_RUN := MOVE_DURATION * 0.5
-## World meters: native AABB Y ≈0.98 → MODEL_SCALE 1.837 ≈ 1.80 m tall.
-const CAPSULE_HEIGHT := 1.80
-const CAPSULE_RADIUS := 0.30
-const MODEL_SCENE := preload("res://assets/units/man.glb")
-const MODEL_SCALE := 1.837
-const MODEL_YAW_OFFSET := 0.0
+## Pixel height of the placeholder sprite (feet at origin).
+const CAPSULE_HEIGHT := 78.0
+const CAPSULE_RADIUS := 16.0
+const TEX_FRONT := preload("res://assets/characters/l1_base/front.png")
+const TEX_SIDE := preload("res://assets/characters/l1_base/side.png")
+const TEX_BACK := preload("res://assets/characters/l1_base/back.png")
+const TEX_DUMMY_PATH := "res://assets/battle/dummy_unit_70x95.png"
 const ANIM_IDLE := "idle"
 const ANIM_WALK := "walk"
 const ANIM_RUN := "run"
 const ANIM_CROUCH_IDLE := "crouching_idle"
 const ANIM_CROUCH_RUN := "crouching_run"
 const ANIM_HIDE := "hiding"
-const ANIM_FIRE := "idle"
+const ANIM_FIRE := "fire"
 const ANIM_DEATH := "death"
-const HP_BAR_W := 0.90
-const HP_BAR_H := 0.107
-const FONT_NICK := 47
-const FONT_FLOAT := 96
-const FONT_AIM := FONT_FLOAT # chance popup same size/style as damage
+const HP_BAR_W := 36.0
+const HP_BAR_H := 4.0
+const FONT_NICK := 12
+const FONT_FLOAT := 16
+const FONT_AIM := FONT_FLOAT
+
+const WHITE_CUTOUT_SHADER := """
+shader_type canvas_item;
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	if (c.r > 0.92 && c.g > 0.92 && c.b > 0.92) {
+		c.a = 0.0;
+	}
+	COLOR = c * COLOR;
+}
+"""
 
 var player_id: String = ""
 var nick: String = ""
@@ -33,320 +44,306 @@ var color: Color = Color(0.3, 0.65, 0.95)
 var is_dead: bool = false
 var is_dying: bool = false
 var is_moving: bool = false
-## Run hexes are 2× faster — footstep SFX every other hex keeps walk cadence.
 var _run_foot_hex: int = 0
 
-var _model_root: Node3D
-var _model: Node3D
+var _model_root: Node2D
+var _skeleton: Skeleton2D
+var _hip: Bone2D
+var _torso: Bone2D
+var _head: Bone2D
+var _arm_l: Bone2D
+var _arm_r: Bone2D
+var _leg_l: Bone2D
+var _leg_r: Bone2D
+var _sprite: Sprite2D
 var _anim: AnimationPlayer
-var _skeleton: Skeleton3D
-var _hips_bone: int = -1
-var _hips_rest_xz: Vector2 = Vector2.ZERO
-var _meshes: Array[MeshInstance3D] = []
-var _anim_idle: String = ""
-var _anim_walk: String = ""
-var _anim_run: String = ""
-var _anim_crouch_idle: String = ""
-var _anim_crouch_run: String = ""
-var _anim_hide: String = ""
-var _anim_fire: String = ""
-var _anim_death_rifle: String = ""
-var _anim_death_plain: String = ""
-var _ui_root: Node3D
-var _label: Label3D
-var _aim_label: Label3D
-var _hp_root: Node3D
-var _hp_bg: MeshInstance3D
-var _hp_fill: MeshInstance3D
-var _hp_bg_mesh: BoxMesh
-var _hp_fill_mesh: BoxMesh
-var _hp_fill_mat: StandardMaterial3D
-var _mat: StandardMaterial3D
+var _anim_idle: String = ANIM_IDLE
+var _anim_walk: String = ANIM_WALK
+var _anim_run: String = ANIM_RUN
+var _anim_crouch_idle: String = ANIM_CROUCH_IDLE
+var _anim_crouch_run: String = ANIM_CROUCH_RUN
+var _anim_hide: String = ANIM_HIDE
+var _anim_fire: String = ANIM_FIRE
+var _anim_death_rifle: String = ANIM_DEATH
+var _anim_death_plain: String = ANIM_DEATH
+var _ui_root: Node2D
+var _label: Label
+var _aim_label: Label
+var _hp_root: Node2D
+var _hp_bg: ColorRect
+var _hp_fill: ColorRect
 var _alive_color: Color = Color(0.3, 0.65, 0.95)
 var _max_initialized: bool = false
 var _move_tween: Tween
 var posture: String = "stand"
 var _aim_chance: Variant = null
-var _feet_y: float = 0.0
+var _face_dir := Vector2(0, 1)
+var _cutout_mat: ShaderMaterial
+var _shadow: Sprite2D
+var _use_dummy_sprite := false
 
 
 func _ready() -> void:
-	_mat = StandardMaterial3D.new()
-	_mat.albedo_color = Color(color.r, color.g, color.b, 0.0)
-	_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_mat.roughness = 0.55
+	y_sort_enabled = true
+	_cutout_mat = ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = WHITE_CUTOUT_SHADER
+	_cutout_mat.shader = sh
 
-	_model_root = Node3D.new()
+	_model_root = Node2D.new()
 	_model_root.name = "ModelRoot"
-	_model_root.scale = Vector3.ONE * MODEL_SCALE
 	add_child(_model_root)
-	_spawn_model()
+	_build_skeleton()
+	_build_anims()
 
-	# Screen-aligned UI (copies camera basis) — no Label3D billboard tilt.
-	_ui_root = Node3D.new()
+	_ui_root = Node2D.new()
 	_ui_root.name = "UnitUI"
-	_ui_root.position = Vector3(0, CAPSULE_HEIGHT + 0.50, 0)
+	_ui_root.position = Vector2(0, -CAPSULE_HEIGHT - 10.0)
+	_ui_root.z_index = 8
 	add_child(_ui_root)
 
-	_label = Label3D.new()
-	_label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
-	_label.font_size = FONT_NICK
-	_label.outline_size = 9
-	_label.position = Vector3(0, 0.19, 0)
-	_label.render_priority = 8
-	_label.no_depth_test = true
+	_label = Label.new()
+	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label.add_theme_font_size_override("font_size", FONT_NICK)
+	_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_label.add_theme_constant_override("outline_size", 4)
+	_label.position = Vector2(-48, -16)
+	_label.size = Vector2(96, 16)
+	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_root.add_child(_label)
 
 	_build_hp_bar()
 
-	_aim_label = Label3D.new()
-	_aim_label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
-	_aim_label.font_size = FONT_AIM
-	_aim_label.outline_size = 16
-	_aim_label.position = Vector3(0, CAPSULE_HEIGHT + 1.15, 0)
+	_aim_label = Label.new()
+	_aim_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_aim_label.add_theme_font_size_override("font_size", FONT_AIM)
+	_aim_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_aim_label.add_theme_constant_override("outline_size", 5)
+	_aim_label.position = Vector2(-28, -CAPSULE_HEIGHT - 36.0)
+	_aim_label.size = Vector2(56, 20)
 	_aim_label.visible = false
-	_aim_label.render_priority = 10
-	_aim_label.no_depth_test = true
+	_aim_label.z_index = 10
+	_aim_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_aim_label)
 
 	_refresh_label()
 	_refresh_hp_bar()
 	_apply_posture_visual()
+	_apply_facing_sprite()
 	_play_idle()
+	_attach_battle_shadow()
 
 
-func _spawn_model() -> void:
-	_model = MODEL_SCENE.instantiate() as Node3D
-	_model_root.add_child(_model)
-	_collect_meshes(_model)
-	_polish_model_meshes()
-	_anim = _find_anim_player(_model)
-	_skeleton = _find_skeleton(_model)
-	_cache_hips_bone()
-	if _anim != null:
-		## Sanitize "crouching _idle" → crouching_idle, then bind clips.
-		_prepare_locomotion_anims()
-		_anim_idle = _resolve_anim(ANIM_IDLE, "idle")
-		_anim_walk = _resolve_anim(ANIM_WALK, "walk")
-		if _anim_walk == "":
-			_anim_walk = _anim_idle
-		_anim_run = _resolve_anim(ANIM_RUN, "run")
-		if _anim_run == "":
-			_anim_run = _anim_walk
-		_anim_crouch_idle = _resolve_anim(ANIM_CROUCH_IDLE, "crouching_idle")
-		if _anim_crouch_idle == "":
-			_anim_crouch_idle = _anim_idle
-		_anim_crouch_run = _resolve_anim(ANIM_CROUCH_RUN, "crouching_run")
-		if _anim_crouch_run == "":
-			_anim_crouch_run = _anim_crouch_idle
-		_anim_hide = _resolve_anim(ANIM_HIDE, "hiding")
-		if _anim_hide == "":
-			_anim_hide = _anim_crouch_idle
-		## Fire clip TBD — fall back to idle.
-		_anim_fire = _anim_idle
-		_anim_death_rifle = _resolve_anim_named(ANIM_DEATH)
-		_anim_death_plain = _resolve_anim_named("death")
-		# Advance manually so we can kill Hips root-motion after each pose.
-		_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-		_anim.active = true
-	if _meshes.is_empty():
-		push_warning("ZZUnitView: man.glb has no meshes, falling back to capsule")
-		_spawn_capsule_fallback()
+func _process(_delta: float) -> void:
+	if _shadow != null:
+		ZZShadowSync.sync_unit(self, _shadow)
 
 
-func _polish_model_meshes() -> void:
-	## Keep full mesh detail + PBR read (Tripo/Blender look). Auto-LOD on a 5k
-	## character makes it look like ~500 tris at battle ortho distance.
-	for mi in _meshes:
-		mi.lod_bias = 0.01
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		var mesh := mi.mesh
-		if mesh == null:
-			continue
-		for si in range(mesh.get_surface_count()):
-			var mat := mi.get_active_material(si)
-			if mat is BaseMaterial3D:
-				var bm: BaseMaterial3D = mat
-				bm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-				if bm.normal_enabled:
-					bm.normal_scale = 1.15
-				bm.metallic_specular = 0.55
+func _exit_tree() -> void:
+	if _shadow != null and is_instance_valid(_shadow):
+		_shadow.queue_free()
+	_shadow = null
 
 
-func _sanitize_anim_key(key: String) -> String:
-	## "crouching _idle" / "crouching  _run" → crouching_idle / crouching_run
-	var s := key.strip_edges()
-	while s.contains("  "):
-		s = s.replace("  ", " ")
-	s = s.replace(" _", "_").replace("_ ", "_").replace(" ", "_")
-	return s
-
-
-func _prepare_locomotion_anims() -> void:
-	for lib_name in _anim.get_animation_library_list():
-		var lib: AnimationLibrary = _anim.get_animation_library(lib_name)
-		## Snapshot keys — we may rename while iterating.
-		var keys: Array = lib.get_animation_list()
-		for anim_key in keys:
-			var src := lib.get_animation(anim_key)
-			if src == null:
-				continue
-			var dup: Animation = src.duplicate(true)
-			var key_l := String(anim_key).to_lower()
-			# Keep death root motion (fall); strip locomotion drift on the rest.
-			if not key_l.contains("death"):
-				_strip_hips_root_motion_tracks(dup)
-			if key_l.contains("death") or key_l.contains("fire"):
-				dup.loop_mode = Animation.LOOP_NONE
-			else:
-				dup.loop_mode = Animation.LOOP_LINEAR
-			var clean := _sanitize_anim_key(String(anim_key))
-			lib.remove_animation(anim_key)
-			## Avoid clobber if clean name already exists from a prior pass.
-			if lib.has_animation(clean):
-				lib.remove_animation(clean)
-			lib.add_animation(clean, dup)
-
-
-func _strip_hips_root_motion_tracks(anim: Animation) -> void:
-	# Best-effort: freeze Hips translation keys (Godot track types vary by import).
-	for ti in range(anim.get_track_count() - 1, -1, -1):
-		var path := String(anim.track_get_path(ti))
-		if not path.contains("Hips"):
-			continue
-		var t := anim.track_get_type(ti)
-		if t == Animation.TYPE_POSITION_3D:
-			var keys := anim.track_get_key_count(ti)
-			if keys <= 0:
-				continue
-			var base: Vector3 = anim.track_get_key_value(ti, 0)
-			for k in keys:
-				var v: Vector3 = anim.track_get_key_value(ti, k)
-				anim.track_set_key_value(ti, k, Vector3(base.x, v.y, base.z))
-		elif t == Animation.TYPE_VALUE:
-			# Some imports store Vector3 as value tracks on :position.
-			if not path.contains("position"):
-				continue
-			var keys_v := anim.track_get_key_count(ti)
-			if keys_v <= 0:
-				continue
-			var base_v: Variant = anim.track_get_key_value(ti, 0)
-			if typeof(base_v) != TYPE_VECTOR3:
-				continue
-			var b: Vector3 = base_v
-			for k in keys_v:
-				var vv: Variant = anim.track_get_key_value(ti, k)
-				if typeof(vv) != TYPE_VECTOR3:
-					continue
-				var v3: Vector3 = vv
-				anim.track_set_key_value(ti, k, Vector3(b.x, v3.y, b.z))
-
-
-func _find_skeleton(n: Node) -> Skeleton3D:
-	if n is Skeleton3D:
-		return n as Skeleton3D
-	for c in n.get_children():
-		var found := _find_skeleton(c)
-		if found != null:
-			return found
+func _arena() -> Node:
+	var n: Node = self
+	while n != null:
+		if n.is_in_group("combat_arena"):
+			return n
+		n = n.get_parent()
 	return null
 
 
-func _cache_hips_bone() -> void:
-	_hips_bone = -1
-	if _skeleton == null:
+func _attach_battle_shadow() -> void:
+	var arena := _arena()
+	if arena == null or not arena.has_method("shadows_layer"):
+		set_process(false)
 		return
-	for i in _skeleton.get_bone_count():
-		var bname := String(_skeleton.get_bone_name(i))
-		if bname.contains("Hips"):
-			_hips_bone = i
-			var rest := _skeleton.get_bone_rest(i).origin
-			_hips_rest_xz = Vector2(rest.x, rest.z)
-			return
+	var shadows: Node2D = arena.call("shadows_layer") as Node2D
+	_shadow = ZZShadowSync.attach_unit(self, shadows)
+	set_process(_shadow != null)
 
 
-func _lock_hips_in_place() -> void:
-	if _skeleton == null or _hips_bone < 0:
-		return
-	# Death clip may intentionally move the root; don't fight it.
-	if is_dying or is_dead:
-		return
-	if _anim != null and String(_anim.current_animation).to_lower().contains("death"):
-		return
-	var p := _skeleton.get_bone_pose_position(_hips_bone)
-	_skeleton.set_bone_pose_position(
-		_hips_bone,
-		Vector3(_hips_rest_xz.x, p.y, _hips_rest_xz.y)
-	)
-
-
-func _spawn_capsule_fallback() -> void:
-	var capsule := CapsuleMesh.new()
-	capsule.radius = CAPSULE_RADIUS
-	capsule.height = CAPSULE_HEIGHT
-	var body := MeshInstance3D.new()
-	body.mesh = capsule
-	var body_mat := StandardMaterial3D.new()
-	body_mat.albedo_color = color
-	body_mat.roughness = 0.55
-	body.material_override = body_mat
-	body.position = Vector3(0, CAPSULE_HEIGHT * 0.5, 0)
-	_model_root.add_child(body)
-	_meshes.append(body)
-
-
-func _find_anim_player(n: Node) -> AnimationPlayer:
-	if n is AnimationPlayer:
-		return n as AnimationPlayer
-	for c in n.get_children():
-		var found := _find_anim_player(c)
-		if found != null:
-			return found
+func _fx_layer() -> Node2D:
+	var arena := _arena()
+	if arena != null and arena.has_method("fx_layer"):
+		return arena.call("fx_layer") as Node2D
 	return null
 
 
-func _collect_meshes(n: Node) -> void:
-	if n is MeshInstance3D:
-		_meshes.append(n as MeshInstance3D)
-	for c in n.get_children():
-		_collect_meshes(c)
+func _unit_tex(primary: Texture2D) -> Texture2D:
+	if primary != null and primary.get_width() > 0:
+		return primary
+	_use_dummy_sprite = true
+	return load(TEX_DUMMY_PATH) as Texture2D
 
 
-func _resolve_anim_named(preferred: String) -> String:
-	if _anim == null:
-		return ""
-	for n in _anim.get_animation_list():
-		var s := String(n)
-		if s == preferred or s.ends_with("/" + preferred):
-			return s
-	return ""
+func _build_skeleton() -> void:
+	_skeleton = Skeleton2D.new()
+	_skeleton.name = "Skeleton2D"
+	_model_root.add_child(_skeleton)
+
+	_hip = _make_bone("Hip", Vector2(0, -CAPSULE_HEIGHT * 0.42), 18.0, -PI * 0.5)
+	_skeleton.add_child(_hip)
+	_torso = _make_bone("Torso", Vector2(0, -16), 16.0, -PI * 0.5)
+	_hip.add_child(_torso)
+	_head = _make_bone("Head", Vector2(0, -18), 10.0, -PI * 0.5)
+	_torso.add_child(_head)
+	_arm_l = _make_bone("ArmL", Vector2(-10, -12), 14.0, PI)
+	_torso.add_child(_arm_l)
+	_arm_r = _make_bone("ArmR", Vector2(10, -12), 14.0, 0.0)
+	_torso.add_child(_arm_r)
+	_leg_l = _make_bone("LegL", Vector2(-6, 2), 18.0, PI * 0.5)
+	_hip.add_child(_leg_l)
+	_leg_r = _make_bone("LegR", Vector2(6, 2), 18.0, PI * 0.5)
+	_hip.add_child(_leg_r)
+
+	_sprite = Sprite2D.new()
+	_sprite.name = "Placeholder"
+	_sprite.centered = true
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite.material = _cutout_mat
+	_sprite.texture = _unit_tex(TEX_FRONT)
+	_fit_sprite()
+	## Feet sit on the unit origin; sprite hangs upward from Hip.
+	_sprite.position = Vector2(0, CAPSULE_HEIGHT * 0.42 - CAPSULE_HEIGHT * 0.5)
+	_hip.add_child(_sprite)
 
 
-func _resolve_anim(preferred: String, hint: String) -> String:
-	if preferred != "":
-		var exact := _resolve_anim_named(preferred)
-		if exact != "":
-			return exact
-	if _anim == null or hint == "":
-		return ""
-	var hint_l := hint.to_lower()
-	for n in _anim.get_animation_list():
-		var s := String(n)
-		var sl := s.to_lower()
-		## Prefer clip whose leaf name contains the hint (skip junk Layer0).
-		if sl.contains("layer"):
-			continue
-		if sl.contains(hint_l) or sl.get_file().contains(hint_l):
-			return s
-	return ""
+func _make_bone(bone_name: String, pos: Vector2, length: float, angle: float) -> Bone2D:
+	var b := Bone2D.new()
+	b.name = bone_name
+	b.position = pos
+	b.rotation = angle
+	b.set_autocalculate_length_and_angle(false)
+	b.set_length(length)
+	b.rest = Transform2D(angle, pos)
+	return b
 
 
-func _is_playing_anim(anim_name: String) -> bool:
-	if _anim == null or anim_name == "" or not _anim.is_playing():
-		return false
-	var cur := String(_anim.current_animation)
-	return cur == anim_name or cur.ends_with("/" + anim_name) or cur.get_file() == anim_name
+func _fit_sprite() -> void:
+	if _sprite == null or _sprite.texture == null:
+		return
+	var th := float(_sprite.texture.get_height())
+	if th < 1.0:
+		return
+	var s := CAPSULE_HEIGHT / th
+	_sprite.scale = Vector2(s, s)
+
+
+func _build_anims() -> void:
+	_anim = AnimationPlayer.new()
+	_anim.name = "AnimationPlayer"
+	add_child(_anim)
+	var lib := AnimationLibrary.new()
+	lib.add_animation(ANIM_IDLE, _make_bob_anim(1.1, 1.6, 0.04))
+	lib.add_animation(ANIM_WALK, _make_walk_anim(0.34, 0.18, 3.2))
+	lib.add_animation(ANIM_RUN, _make_walk_anim(0.20, 0.28, 5.0))
+	lib.add_animation(ANIM_CROUCH_IDLE, _make_crouch_anim(1.2, 0.62))
+	lib.add_animation(ANIM_CROUCH_RUN, _make_crouch_move_anim(0.30))
+	lib.add_animation(ANIM_HIDE, _make_crouch_anim(1.3, 0.50))
+	lib.add_animation(ANIM_FIRE, _make_fire_anim())
+	lib.add_animation(ANIM_DEATH, _make_death_anim())
+	_anim.add_animation_library("", lib)
+
+
+func _bone_path(bone: Bone2D) -> NodePath:
+	return get_path_to(bone)
+
+
+func _make_bob_anim(length: float, amp: float, rot: float) -> Animation:
+	var a := Animation.new()
+	a.length = length
+	a.loop_mode = Animation.LOOP_LINEAR
+	var hip := _hip
+	_add_pos_keys(a, hip, [
+		[0.0, hip.position],
+		[length * 0.5, hip.position + Vector2(0, -amp)],
+		[length, hip.position],
+	])
+	_add_rot_keys(a, _torso, [[0.0,  -PI * 0.5], [length * 0.5, -PI * 0.5 + rot], [length, -PI * 0.5]])
+	return a
+
+
+func _make_walk_anim(length: float, swing: float, bob: float) -> Animation:
+	var a := Animation.new()
+	a.length = length
+	a.loop_mode = Animation.LOOP_LINEAR
+	_add_pos_keys(a, _hip, [
+		[0.0, _hip.position],
+		[length * 0.25, _hip.position + Vector2(0, -bob)],
+		[length * 0.5, _hip.position],
+		[length * 0.75, _hip.position + Vector2(0, -bob)],
+		[length, _hip.position],
+	])
+	_add_rot_keys(a, _leg_l, [
+		[0.0, PI * 0.5], [length * 0.5, PI * 0.5 + swing], [length, PI * 0.5]
+	])
+	_add_rot_keys(a, _leg_r, [
+		[0.0, PI * 0.5], [length * 0.5, PI * 0.5 - swing], [length, PI * 0.5]
+	])
+	_add_rot_keys(a, _arm_l, [
+		[0.0, PI], [length * 0.5, PI - swing], [length, PI]
+	])
+	_add_rot_keys(a, _arm_r, [
+		[0.0, 0.0], [length * 0.5, swing], [length, 0.0]
+	])
+	return a
+
+
+func _make_crouch_anim(length: float, squash: float) -> Animation:
+	var a := Animation.new()
+	a.length = length
+	a.loop_mode = Animation.LOOP_LINEAR
+	var crouched := Vector2(_hip.position.x, _hip.position.y + CAPSULE_HEIGHT * (1.0 - squash) * 0.35)
+	_add_pos_keys(a, _hip, [[0.0, crouched], [length, crouched]])
+	_track_scale(a, _model_root, squash)
+	return a
+
+
+func _make_crouch_move_anim(length: float) -> Animation:
+	var a := _make_walk_anim(length, 0.12, 2.0)
+	_track_scale(a, _model_root, 0.62)
+	return a
+
+
+func _make_fire_anim() -> Animation:
+	var a := Animation.new()
+	a.length = 0.18
+	a.loop_mode = Animation.LOOP_NONE
+	_add_rot_keys(a, _arm_r, [[0.0, 0.0], [0.06, -0.45], [0.18, 0.0]])
+	_add_pos_keys(a, _hip, [[0.0, _hip.position], [0.06, _hip.position + Vector2(-2, 0)], [0.18, _hip.position]])
+	return a
+
+
+func _make_death_anim() -> Animation:
+	var a := Animation.new()
+	a.length = 0.55
+	a.loop_mode = Animation.LOOP_NONE
+	_add_rot_keys(a, _model_root, [[0.0, 0.0], [0.55, PI * 0.5]])
+	_add_pos_keys(a, _hip, [[0.0, _hip.position], [0.55, _hip.position + Vector2(10, 8)]])
+	return a
+
+
+func _add_pos_keys(anim: Animation, node: Node2D, keys: Array) -> void:
+	var ti := anim.add_track(Animation.TYPE_VALUE)
+	anim.track_set_path(ti, NodePath(str(get_path_to(node)) + ":position"))
+	for k in keys:
+		anim.track_insert_key(ti, float(k[0]), k[1] as Vector2)
+
+
+func _add_rot_keys(anim: Animation, node: Node2D, keys: Array) -> void:
+	var ti := anim.add_track(Animation.TYPE_VALUE)
+	anim.track_set_path(ti, NodePath(str(get_path_to(node)) + ":rotation"))
+	for k in keys:
+		anim.track_insert_key(ti, float(k[0]), float(k[1]))
+
+
+func _track_scale(anim: Animation, node: Node2D, squash: float) -> void:
+	var ti := anim.add_track(Animation.TYPE_VALUE)
+	anim.track_set_path(ti, NodePath(str(get_path_to(node)) + ":scale"))
+	anim.track_insert_key(ti, 0.0, Vector2(1.0, squash))
+	anim.track_insert_key(ti, anim.length, Vector2(1.0, squash))
 
 
 func _idle_clip_for_posture() -> String:
@@ -364,12 +361,17 @@ func _move_clip_for_posture() -> String:
 		"sit":
 			return _anim_crouch_run
 		"cover":
-			## Low profile: crouch-run while shifting in cover.
 			return _anim_crouch_run
 		"run":
 			return _anim_run
 		_:
 			return _anim_walk
+
+
+func _is_playing_anim(anim_name: String) -> bool:
+	if _anim == null or anim_name == "" or not _anim.is_playing():
+		return false
+	return String(_anim.current_animation) == anim_name
 
 
 func _play_idle() -> void:
@@ -385,7 +387,6 @@ func _play_locomotion() -> void:
 	var clip := _move_clip_for_posture()
 	if _anim == null or clip == "" or is_dead or is_dying:
 		return
-	# Critical: StringName != String would restart the clip every hex.
 	if _is_playing_anim(clip):
 		return
 	_anim.play(clip)
@@ -400,15 +401,16 @@ func _anim_length(anim_name: String) -> float:
 	return maxf(a.length, 0.05)
 
 
-func face_world(world_target: Vector3) -> void:
+func face_world(world_target: Vector2) -> void:
 	_face_toward(world_target)
 
 
-func facing_forward_xz() -> Vector3:
-	var yaw := 0.0
-	if _model_root != null:
-		yaw = _model_root.rotation.y
-	return Vector3(sin(yaw), 0.0, cos(yaw))
+func facing_forward() -> Vector2:
+	return _face_dir
+
+
+func facing_forward_xz() -> Vector2:
+	return _face_dir
 
 
 func play_fire() -> void:
@@ -423,82 +425,61 @@ func play_fire() -> void:
 		_play_idle()
 
 
-func _face_toward(world_target: Vector3) -> void:
-	if _model_root == null:
-		return
+func _face_toward(world_target: Vector2) -> void:
 	var d := world_target - global_position
-	d.y = 0.0
 	if d.length_squared() < 0.0001:
 		return
-	var yaw := atan2(d.x, d.z) + MODEL_YAW_OFFSET
-	# Skip tiny yaw snaps between co-linear hexes (reduces visual hitch).
-	if abs(wrapf(yaw - _model_root.rotation.y, -PI, PI)) < 0.02:
+	_face_dir = d.normalized()
+	_apply_facing_sprite()
+
+
+func _apply_facing_sprite() -> void:
+	if _sprite == null:
 		return
-	_model_root.rotation.y = yaw
+	## 6 hex sides → front / back / side (+ mirror).
+	if _face_dir.y < -0.35:
+		_sprite.texture = _unit_tex(TEX_BACK)
+		_sprite.flip_h = false
+	elif absf(_face_dir.x) > absf(_face_dir.y) + 0.05:
+		_sprite.texture = _unit_tex(TEX_SIDE)
+		_sprite.flip_h = _face_dir.x > 0.0
+	else:
+		_sprite.texture = _unit_tex(TEX_FRONT)
+		_sprite.flip_h = false
+	if _use_dummy_sprite:
+		_sprite.material = null
+	_fit_sprite()
 
 
 func _set_overlay_alpha(alpha: float, tint: Color) -> void:
-	_mat.albedo_color = Color(tint.r, tint.g, tint.b, clampf(alpha, 0.0, 1.0))
-	for mi in _meshes:
-		if mi == null or not is_instance_valid(mi):
-			continue
-		mi.material_overlay = _mat if alpha > 0.02 else null
+	if _sprite == null:
+		return
+	var a := clampf(alpha, 0.0, 1.0)
+	_sprite.modulate = Color(1, 1, 1, 1).lerp(Color(tint.r, tint.g, tint.b, 1.0), a)
 
 
 func _clear_overlay() -> void:
-	_set_overlay_alpha(0.0, color)
+	if _sprite != null:
+		_sprite.modulate = Color.WHITE
 
 
 func _build_hp_bar() -> void:
-	# Lives under _ui_root so it stays screen-aligned with the nick.
-	_hp_root = Node3D.new()
+	_hp_root = Node2D.new()
 	_hp_root.name = "HpBar"
-	_hp_root.position = Vector3(0, 0.0, 0)
+	_hp_root.position = Vector2(0, 2)
 	_ui_root.add_child(_hp_root)
-
-	_hp_bg_mesh = BoxMesh.new()
-	_hp_bg_mesh.size = Vector3(HP_BAR_W, HP_BAR_H, 0.04)
-	_hp_bg = MeshInstance3D.new()
-	_hp_bg.mesh = _hp_bg_mesh
-	var bg_mat := StandardMaterial3D.new()
-	bg_mat.albedo_color = Color(0.08, 0.08, 0.1, 0.92)
-	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.no_depth_test = true
-	bg_mat.render_priority = 6
-	_hp_bg.material_override = bg_mat
+	_hp_bg = ColorRect.new()
+	_hp_bg.color = Color(0.08, 0.08, 0.1, 0.92)
+	_hp_bg.size = Vector2(HP_BAR_W, HP_BAR_H)
+	_hp_bg.position = Vector2(-HP_BAR_W * 0.5, 0)
+	_hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hp_root.add_child(_hp_bg)
-
-	_hp_fill_mesh = BoxMesh.new()
-	_hp_fill_mesh.size = Vector3(HP_BAR_W, HP_BAR_H * 0.72, 0.05)
-	_hp_fill = MeshInstance3D.new()
-	_hp_fill.mesh = _hp_fill_mesh
-	_hp_fill.position = Vector3(0, 0, 0.02)
-	_hp_fill_mat = StandardMaterial3D.new()
-	_hp_fill_mat.albedo_color = Color(0.22, 0.82, 0.28, 1.0)
-	_hp_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_hp_fill_mat.no_depth_test = true
-	_hp_fill_mat.render_priority = 7
-	_hp_fill.material_override = _hp_fill_mat
+	_hp_fill = ColorRect.new()
+	_hp_fill.color = Color(0.22, 0.82, 0.28, 1.0)
+	_hp_fill.size = Vector2(HP_BAR_W, HP_BAR_H * 0.72)
+	_hp_fill.position = Vector2(-HP_BAR_W * 0.5, HP_BAR_H * 0.14)
+	_hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hp_root.add_child(_hp_fill)
-
-
-func _face_screen(node: Node3D, cam: Camera3D) -> void:
-	# Match camera orientation → UI stays level on screen (like reference plates).
-	node.global_basis = cam.global_basis
-
-
-func _process(delta: float) -> void:
-	if _anim != null and _anim.active:
-		_anim.advance(delta)
-		_lock_hips_in_place()
-	var cam := get_viewport().get_camera_3d()
-	if cam == null:
-		return
-	if _ui_root != null and _ui_root.visible:
-		_face_screen(_ui_root, cam)
-	if _aim_label != null and _aim_label.visible:
-		_face_screen(_aim_label, cam)
 
 
 func setup(id: String, player_nick: String, unit_color: Color) -> void:
@@ -548,7 +529,6 @@ func apply_hit(damage: int, hp_after: int, front_blocked: bool = false, crit: bo
 		await play_death(front_blocked)
 
 
-## hits: Array of {damage, crit} — one float per cartridge (burst).
 func apply_hits(hits: Array, hp_after: int, front_blocked: bool = false) -> void:
 	if hits.is_empty():
 		await flash_hit()
@@ -565,8 +545,7 @@ func apply_hits(hits: Array, hp_after: int, front_blocked: bool = false) -> void
 			continue
 		if shown > 0:
 			await get_tree().create_timer(0.22).timeout
-		# Vertical column only (no side shift).
-		show_damage_number(dmg, is_crit, 0.0, float(shown) * 0.78)
+		show_damage_number(dmg, is_crit, 0.0, float(shown) * 14.0)
 		shown += 1
 	await flash_hit()
 	var will_die := hp > 0 and hp_after <= 0 and not is_dead
@@ -590,26 +569,25 @@ func flash_heal() -> void:
 	var tint := Color(0.55, 1.0, 0.65, 1.0)
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(self, "scale", Vector3(1.12, 1.12, 1.12), 0.08)
+	tw.tween_property(self, "scale", Vector2(1.12, 1.12), 0.08)
 	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.0, 0.7, 0.08)
 	tw.chain().set_parallel(true)
-	tw.tween_property(self, "scale", Vector3.ONE, 0.12)
+	tw.tween_property(self, "scale", Vector2.ONE, 0.12)
 	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.7, 0.0, 0.12)
 	await tw.finished
 	_clear_overlay()
 
 
-func snap_to(world_pos: Vector3) -> void:
+func snap_to(world_pos: Vector2) -> void:
 	if _move_tween != null and is_instance_valid(_move_tween):
 		_move_tween.kill()
 	_move_tween = null
 	is_moving = false
-	_feet_y = world_pos.y
-	position = Vector3(world_pos.x, _feet_y, world_pos.z)
+	position = world_pos
 	_play_idle()
 
 
-func animate_move_to(world_pos: Vector3, with_sfx: bool = false, stop_at_end: bool = true) -> void:
+func animate_move_to(world_pos: Vector2, with_sfx: bool = false, stop_at_end: bool = true) -> void:
 	if is_dead or is_dying:
 		return
 	if _move_tween != null and is_instance_valid(_move_tween):
@@ -617,26 +595,22 @@ func animate_move_to(world_pos: Vector3, with_sfx: bool = false, stop_at_end: bo
 	is_moving = true
 	if with_sfx:
 		if posture == "run":
-			## Run footstep SFX off for now (walk cadence was every other hex).
 			_run_foot_hex = 0
 		else:
 			_run_foot_hex = 0
 			Sfx.play_walk()
-	_feet_y = world_pos.y
-	var target := Vector3(world_pos.x, _feet_y, world_pos.z)
-	_face_toward(target)
+	_face_toward(world_pos)
 	_play_locomotion()
 	var dur := MOVE_DURATION_RUN if posture == "run" else MOVE_DURATION
 	var tw := create_tween()
 	_move_tween = tw
-	# Mid-path: linear (no ease restart each hex). Last step: soft ease-out into idle.
 	if stop_at_end:
-		tw.tween_property(self, "position", target, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_property(self, "position", world_pos, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	else:
-		tw.tween_property(self, "position", target, dur).set_trans(Tween.TRANS_LINEAR)
+		tw.tween_property(self, "position", world_pos, dur).set_trans(Tween.TRANS_LINEAR)
 	await tw.finished
 	if _move_tween == tw:
-		position = target
+		position = world_pos
 		_move_tween = null
 		if stop_at_end:
 			is_moving = false
@@ -656,20 +630,26 @@ func show_miss() -> void:
 
 
 func _float_label(text: String, col: Color, x_off: float = 0.0, y_off: float = 0.0) -> void:
-	var lbl := Label3D.new()
+	var lbl := Label.new()
 	lbl.text = text
-	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.font_size = FONT_FLOAT
-	lbl.outline_size = 18
-	lbl.modulate = col
-	lbl.position = Vector3(x_off, CAPSULE_HEIGHT + 0.85 + y_off, 0)
-	lbl.render_priority = 16 + int(y_off * 10.0)
-	lbl.no_depth_test = true
-	add_child(lbl)
+	lbl.add_theme_font_size_override("font_size", FONT_FLOAT)
+	lbl.add_theme_color_override("font_color", col)
+	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	lbl.add_theme_constant_override("outline_size", 5)
+	lbl.z_index = 16
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var local_off := Vector2(-20 + x_off, -CAPSULE_HEIGHT - 28.0 - y_off)
+	var fx := _fx_layer()
+	if fx != null:
+		fx.add_child(lbl)
+		lbl.global_position = global_position + local_off
+	else:
+		lbl.position = local_off
+		add_child(lbl)
 	var start_y := lbl.position.y
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lbl, "position:y", start_y + 0.7, 0.75).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "position:y", start_y - 22.0, 0.75).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.75).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(lbl.queue_free)
 
@@ -723,10 +703,10 @@ func flash_hit() -> void:
 	var tint := Color(1.0, 0.45, 0.35, 1.0)
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(self, "scale", Vector3(1.15, 1.15, 1.15), 0.08)
+	tw.tween_property(self, "scale", Vector2(1.15, 1.15), 0.08)
 	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.0, 0.75, 0.08)
 	tw.chain().set_parallel(true)
-	tw.tween_property(self, "scale", Vector3.ONE, 0.12)
+	tw.tween_property(self, "scale", Vector2.ONE, 0.12)
 	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.75, 0.0, 0.12)
 	await tw.finished
 	_clear_overlay()
@@ -743,63 +723,49 @@ func play_death(front_blocked: bool = false) -> void:
 	_move_tween = null
 	is_moving = false
 	Sfx.play_death()
-	# Clear front → fall with rifle; obstacle ahead → compact death.
-	var clip := ""
-	if front_blocked:
-		clip = _anim_death_plain if _anim_death_plain != "" else _anim_death_rifle
-	else:
-		clip = _anim_death_rifle if _anim_death_rifle != "" else _anim_death_plain
+	var clip := _anim_death_plain if front_blocked else _anim_death_rifle
 	if _anim != null and clip != "":
 		_anim.play(clip)
 		await get_tree().create_timer(_anim_length(clip)).timeout
 	else:
-		var tint := Color(0.25, 0.25, 0.25, 1.0)
 		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(self, "scale", Vector3(0.2, 0.2, 0.2), 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-		tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.0, 0.85, 0.4)
+		tw.tween_property(self, "scale", Vector2(0.2, 0.2), 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 		await tw.finished
 	_on_death_finished()
 
 
 func _on_death_finished() -> void:
 	is_dying = false
-	# Keep corpse mesh in final death pose; only clear HUD.
 	if _ui_root:
 		_ui_root.visible = false
 	if _label:
 		_label.visible = false
 	if _hp_root:
 		_hp_root.visible = false
-	elif _hp_bg:
-		_hp_bg.visible = false
-	if _hp_fill:
-		_hp_fill.visible = false
 	if _aim_label:
 		_aim_label.visible = false
 	_clear_overlay()
+	modulate = Color(0.55, 0.55, 0.55, 0.9)
 
 
 func _reset_alive_visual() -> void:
 	is_dead = false
 	is_dying = false
 	is_moving = false
-	scale = Vector3.ONE
-	position.y = _feet_y
+	scale = Vector2.ONE
+	rotation = 0.0
+	modulate = Color.WHITE
 	color = _alive_color
 	_clear_overlay()
+	if _model_root:
+		_model_root.rotation = 0.0
+		_model_root.scale = Vector2.ONE
 	if _ui_root:
 		_ui_root.visible = true
 	if _label:
 		_label.visible = true
 	if _hp_root:
 		_hp_root.visible = true
-	if _hp_bg:
-		_hp_bg.visible = true
-	if _hp_fill:
-		_hp_fill.visible = true
-	if _model_root:
-		_model_root.visible = true
 	_apply_posture_visual()
 	_refresh_hp_bar()
 	_play_idle()
@@ -828,15 +794,14 @@ func _hp_bar_color(ratio: float) -> Color:
 
 
 func _refresh_hp_bar() -> void:
-	if _hp_fill == null or _hp_fill_mesh == null or _hp_fill_mat == null:
+	if _hp_fill == null:
 		return
 	var ratio := _hp_ratio()
 	var fill_w := HP_BAR_W * ratio
-	# Resize mesh (not scale) so length matches HP exactly; grow from left edge.
-	_hp_fill_mesh.size = Vector3(maxf(fill_w, 0.001), HP_BAR_H * 0.72, 0.05)
-	_hp_fill.position = Vector3(-HP_BAR_W * 0.5 + fill_w * 0.5, 0.0, 0.02)
+	_hp_fill.size = Vector2(maxf(fill_w, 0.001), HP_BAR_H * 0.72)
+	_hp_fill.position = Vector2(-HP_BAR_W * 0.5, HP_BAR_H * 0.14)
 	_hp_fill.visible = ratio > 0.001
-	_hp_fill_mat.albedo_color = _hp_bar_color(ratio)
+	_hp_fill.color = _hp_bar_color(ratio)
 
 
 func _refresh_aim_visual() -> void:
@@ -855,7 +820,6 @@ func _refresh_aim_visual() -> void:
 		col = Color(0.85, 0.7, 0.25, 0.95)
 		text = "—"
 	elif info.has("melee_reach") and not bool(info.get("melee_reach", true)):
-		## Knife planned far: server skips unless target closes — show reach hint, not fake %.
 		col = Color(0.85, 0.75, 0.35, 0.95)
 		text = "даль"
 	else:
@@ -867,7 +831,12 @@ func _refresh_aim_visual() -> void:
 
 
 func _apply_posture_visual() -> void:
-	## Real Mixamo clips carry posture now — keep uniform scale.
 	if _model_root == null:
 		return
-	_model_root.scale = Vector3.ONE * MODEL_SCALE
+	match posture:
+		"sit":
+			_model_root.scale = Vector2(1.0, 0.72)
+		"cover":
+			_model_root.scale = Vector2(1.0, 0.58)
+		_:
+			_model_root.scale = Vector2.ONE
