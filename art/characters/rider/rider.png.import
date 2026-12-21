@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dh6p052apyfvg"
-path="res://.godot/imported/1.png-9261ce05b5e93a3780e9df41790b1af2.ctex"
+uid="uid://bouodgqjjx4si"
+path="res://.godot/imported/rider.png-a640f5d34a4fa8f724b49722da19661a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/rider/1.png"
-dest_files=["res://.godot/imported/1.png-9261ce05b5e93a3780e9df41790b1af2.ctex"]
+source_file="res://art/characters/rider/rider.png"
+dest_files=["res://.godot/imported/rider.png-a640f5d34a4fa8f724b49722da19661a.ctex"]
 
 [params]
 

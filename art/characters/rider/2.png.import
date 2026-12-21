@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bi3ckkfmejole"
-path="res://.godot/imported/Gemini_Generated_Image_kgzsfhkgzsfhkgzs.jpg-472cfb52bce84c03213481e97c2e9955.ctex"
+uid="uid://fv4g0vcnb6mf"
+path="res://.godot/imported/2.png-f7c84a1bd6176f3b435eec50b376d3b4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/maps/Gemini_Generated_Image_kgzsfhkgzsfhkgzs.jpg"
-dest_files=["res://.godot/imported/Gemini_Generated_Image_kgzsfhkgzsfhkgzs.jpg-472cfb52bce84c03213481e97c2e9955.ctex"]
+source_file="res://art/characters/rider/2.png"
+dest_files=["res://.godot/imported/2.png-f7c84a1bd6176f3b435eec50b376d3b4.ctex"]
 
 [params]
 
