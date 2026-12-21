@@ -3,12 +3,24 @@ class_name ZZUnitView
 
 const MOVE_DURATION := 0.34
 const MOVE_DURATION_RUN := MOVE_DURATION * 0.5
-## Pixel height of the placeholder sprite (feet at origin).
-const CAPSULE_HEIGHT := 78.0
+## Native stub height in pixels. Scale is UNIT_SCALE * (this / texture height).
+const UNIT_NATIVE_H := 876.0
+## Base Sprite2D scale. Tune here for 2K / current battle zoom; feet stay on origin.
+const UNIT_SCALE := (78.0 * 1.5) / UNIT_NATIVE_H
+## On-screen body height at default UNIT_SCALE (UI, muzzle, pick).
+const CAPSULE_HEIGHT := UNIT_SCALE * UNIT_NATIVE_H
 const CAPSULE_RADIUS := 16.0
-const TEX_FRONT := preload("res://assets/characters/l1_base/front.png")
-const TEX_SIDE := preload("res://assets/characters/l1_base/side.png")
-const TEX_BACK := preload("res://assets/characters/l1_base/back.png")
+const TEX_STUB := preload("res://assets/characters/stub_soldier.png")
+## Midpoint between both boot soles on stub_soldier.png (texture px).
+const STUB_FEET_PX := Vector2(411.9539, 837.3109)
+const FEET_ALPHA := 0.2
+static var _feet_ofs_cache: Dictionary = {}
+## Fixed head marker; nick offset does not follow sprite scale.
+const HEAD_HEIGHT := 128.0
+const NICK_PAD := Vector2(-48, -18)
+const NICK_H := 16.0
+## HP sits just under the nick, not down by the head.
+const HP_BELOW_NICK := 2.0
 const TEX_DUMMY_PATH := "res://assets/battle/dummy_unit_70x95.png"
 const ANIM_IDLE := "idle"
 const ANIM_WALK := "walk"
@@ -67,6 +79,7 @@ var _anim_fire: String = ANIM_FIRE
 var _anim_death_rifle: String = ANIM_DEATH
 var _anim_death_plain: String = ANIM_DEATH
 var _ui_root: Node2D
+var _head_marker: Node2D
 var _label: Label
 var _aim_label: Label
 var _hp_root: Node2D
@@ -79,8 +92,17 @@ var posture: String = "stand"
 var _aim_chance: Variant = null
 var _face_dir := Vector2(0, 1)
 var _cutout_mat: ShaderMaterial
-var _shadow: Sprite2D
+var _drop_shadow: Sprite2D
 var _use_dummy_sprite := false
+var _feet_ofs := Vector2.ZERO
+var _feet_ofs_tex: Texture2D
+## Instance override of UNIT_SCALE; leave at default unless tuning a preview.
+@export var unit_scale: float = UNIT_SCALE:
+	set(value):
+		unit_scale = maxf(value, 0.001)
+		if _sprite != null:
+			_fit_sprite()
+			_layout_unit_ui()
 
 
 func _ready() -> void:
@@ -90,27 +112,37 @@ func _ready() -> void:
 	sh.code = WHITE_CUTOUT_SHADER
 	_cutout_mat.shader = sh
 
+	_build_drop_shadow()
 	_model_root = Node2D.new()
 	_model_root.name = "ModelRoot"
 	add_child(_model_root)
 	_build_skeleton()
 	_build_anims()
+	_sync_drop_shadow()
 
 	_ui_root = Node2D.new()
 	_ui_root.name = "UnitUI"
-	_ui_root.position = Vector2(0, -CAPSULE_HEIGHT - 10.0)
+	_layout_unit_ui()
 	_ui_root.z_index = 8
 	add_child(_ui_root)
 
+	_head_marker = Node2D.new()
+	_head_marker.name = "HeadMarker"
+	_head_marker.position = Vector2(0, -HEAD_HEIGHT)
+	_head_marker.z_index = 9
+	add_child(_head_marker)
+
 	_label = Label.new()
+	_label.name = "NickLabel"
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label.add_theme_font_size_override("font_size", FONT_NICK)
 	_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	_label.add_theme_constant_override("outline_size", 4)
-	_label.position = Vector2(-48, -16)
-	_label.size = Vector2(96, 16)
+	_label.position = NICK_PAD
+	_label.size = Vector2(96, NICK_H)
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(_label)
+	_label.z_index = 9
+	_head_marker.add_child(_label)
 
 	_build_hp_bar()
 
@@ -119,7 +151,7 @@ func _ready() -> void:
 	_aim_label.add_theme_font_size_override("font_size", FONT_AIM)
 	_aim_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_aim_label.add_theme_constant_override("outline_size", 5)
-	_aim_label.position = Vector2(-28, -CAPSULE_HEIGHT - 36.0)
+	_aim_label.position = Vector2(-28, -_body_px() - 36.0)
 	_aim_label.size = Vector2(56, 20)
 	_aim_label.visible = false
 	_aim_label.z_index = 10
@@ -135,14 +167,14 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	if _shadow != null:
-		ZZShadowSync.sync_unit(self, _shadow)
+	_sync_drop_shadow()
+	_sync_nick_marker()
 
 
 func _exit_tree() -> void:
-	if _shadow != null and is_instance_valid(_shadow):
-		_shadow.queue_free()
-	_shadow = null
+	if _label != null and is_instance_valid(_label) and _label.get_parent() != _head_marker:
+		_label.queue_free()
+		_label = null
 
 
 func _arena() -> Node:
@@ -154,14 +186,30 @@ func _arena() -> Node:
 	return null
 
 
-func _attach_battle_shadow() -> void:
-	var arena := _arena()
-	if arena == null or not arena.has_method("shadows_layer"):
-		set_process(false)
+func _build_drop_shadow() -> void:
+	_drop_shadow = ZZShadowSync.make_drop_shadow()
+	add_child(_drop_shadow)
+	move_child(_drop_shadow, 0)
+
+
+func _sync_drop_shadow() -> void:
+	if _drop_shadow == null or _sprite == null or _sprite.texture == null:
 		return
-	var shadows: Node2D = arena.call("shadows_layer") as Node2D
-	_shadow = ZZShadowSync.attach_unit(self, shadows)
-	set_process(_shadow != null)
+	var show := visible and not is_dead and not is_dying
+	var crouch := 1.0
+	if _model_root != null:
+		crouch = absf(_model_root.scale.y)
+	## Feet stay on origin: shared cast, crouch shortens the silhouette.
+	ZZShadowSync.sync_cast(_drop_shadow, _sprite, crouch)
+	if _drop_shadow.visible != show:
+		_drop_shadow.visible = show
+
+
+func _attach_battle_shadow() -> void:
+	set_process(true)
+	_sync_drop_shadow()
+	_lift_nick_to_fx()
+	_sync_nick_marker()
 
 
 func _fx_layer() -> Node2D:
@@ -201,13 +249,13 @@ func _build_skeleton() -> void:
 	_sprite = Sprite2D.new()
 	_sprite.name = "Placeholder"
 	_sprite.centered = true
-	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_sprite.material = _cutout_mat
-	_sprite.texture = _unit_tex(TEX_FRONT)
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_sprite.material = null
+	_sprite.texture = _unit_tex(TEX_STUB)
 	_fit_sprite()
-	## Feet sit on the unit origin; sprite hangs upward from Hip.
-	_sprite.position = Vector2(0, CAPSULE_HEIGHT * 0.42 - CAPSULE_HEIGHT * 0.5)
-	_hip.add_child(_sprite)
+	## Root (0, 0) is the midpoint between the boots. Keep the sprite off Hip: that bone is rotated -90°.
+	_sprite.position = Vector2.ZERO
+	_model_root.add_child(_sprite)
 
 
 func _make_bone(bone_name: String, pos: Vector2, length: float, angle: float) -> Bone2D:
@@ -221,14 +269,160 @@ func _make_bone(bone_name: String, pos: Vector2, length: float, angle: float) ->
 	return b
 
 
+func _body_px() -> float:
+	if _sprite != null and _sprite.texture != null:
+		return float(_sprite.texture.get_height()) * absf(_sprite.scale.y)
+	return CAPSULE_HEIGHT
+
+
+func _layout_unit_ui() -> void:
+	## HP stays on the fixed head marker, tucked under the nick; sprite scale does not move it.
+	if _ui_root != null:
+		_ui_root.position = Vector2(0, -HEAD_HEIGHT + NICK_PAD.y + NICK_H + HP_BELOW_NICK)
+	if _head_marker != null:
+		_head_marker.position = Vector2(0, -HEAD_HEIGHT)
+	if _aim_label != null:
+		_aim_label.position = Vector2(-28, -HEAD_HEIGHT - 20.0)
+	_sync_nick_marker()
+
+
+func _lift_nick_to_fx() -> void:
+	if _label == null:
+		return
+	var fx := _fx_layer()
+	if fx == null or _label.get_parent() == fx:
+		return
+	_label.reparent(fx)
+	_label.z_as_relative = false
+	_label.z_index = 20
+
+
+func _sync_nick_marker() -> void:
+	if _label == null or _head_marker == null:
+		return
+	var show := visible and not is_dead and not is_dying
+	if _head_marker != null:
+		show = show and _head_marker.visible
+	if _ui_root != null and not _ui_root.visible:
+		show = false
+	_label.visible = show
+	if _label.get_parent() == _head_marker:
+		_label.position = NICK_PAD
+		return
+	## FXLayer nick: world position from the head marker, size independent of unit/sprite scale.
+	var origin := _head_marker.global_position
+	_label.global_position = origin + NICK_PAD
+	_label.scale = Vector2.ONE
+	_label.rotation = 0.0
+
+
 func _fit_sprite() -> void:
 	if _sprite == null or _sprite.texture == null:
 		return
 	var th := float(_sprite.texture.get_height())
 	if th < 1.0:
 		return
-	var s := CAPSULE_HEIGHT / th
+	var s := unit_scale * (UNIT_NATIVE_H / th)
 	_sprite.scale = Vector2(s, s)
+	if _feet_ofs_tex != _sprite.texture:
+		_feet_ofs = _feet_pivot_offset(_sprite.texture)
+		_feet_ofs_tex = _sprite.texture
+	_sprite.offset = _feet_ofs
+	if _sprite.flip_h:
+		_sprite.offset.x = -_sprite.offset.x
+	_sync_drop_shadow()
+
+
+func _feet_pivot_offset(tex: Texture2D) -> Vector2:
+	## Sprite2D offset so the midpoint between boot soles sits on the node origin.
+	if tex == null:
+		return Vector2.ZERO
+	var cache_key := tex.resource_path
+	if cache_key != "" and _feet_ofs_cache.has(cache_key):
+		return _feet_ofs_cache[cache_key]
+	var tw := float(tex.get_width())
+	var th := float(tex.get_height())
+	var feet := Vector2(tw * 0.5, th)
+	if tex == TEX_STUB or (int(tw) == 632 and int(th) == 876):
+		feet = STUB_FEET_PX
+	var img := tex.get_image()
+	if img != null:
+		img.convert(Image.FORMAT_RGBA8)
+		feet = _feet_midpoint(img)
+	var ofs := Vector2(tw * 0.5, th * 0.5) - feet
+	if cache_key != "":
+		_feet_ofs_cache[cache_key] = ofs
+	return ofs
+
+
+func _feet_midpoint(img: Image) -> Vector2:
+	var w := img.get_width()
+	var h := img.get_height()
+	var min_y := h
+	var max_y := 0
+	var found := false
+	for y in h:
+		for x in w:
+			if img.get_pixel(x, y).a < FEET_ALPHA:
+				continue
+			found = true
+			min_y = mini(min_y, y)
+			max_y = maxi(max_y, y)
+	if not found:
+		return Vector2(float(w) * 0.5, float(h))
+	var band := maxi(max_y - int(round(float(max_y - min_y) * 0.16)), 0)
+	var cols: Array[int] = []
+	for x in w:
+		for y in range(band, max_y + 1):
+			if img.get_pixel(x, y).a >= FEET_ALPHA:
+				cols.append(x)
+				break
+	var spans: Array[Vector2i] = []
+	if not cols.is_empty():
+		var a := cols[0]
+		var b := cols[0]
+		for i in range(1, cols.size()):
+			if cols[i] <= b + 3:
+				b = cols[i]
+			else:
+				spans.append(Vector2i(a, b))
+				a = cols[i]
+				b = cols[i]
+		spans.append(Vector2i(a, b))
+	var soles: Array[Vector2] = []
+	for span in spans:
+		if span.y - span.x < 12:
+			continue
+		var sole := _boot_sole(img, span.x, span.y, band, max_y)
+		if sole.x >= 0.0:
+			soles.append(sole)
+	if soles.is_empty():
+		return Vector2(float(w) * 0.5, float(max_y) + 0.5)
+	if soles.size() == 1:
+		return soles[0]
+	return (soles[0] + soles[soles.size() - 1]) * 0.5
+
+
+func _boot_sole(img: Image, x0: int, x1: int, band: int, max_y: int) -> Vector2:
+	var sole_y := -1
+	for y in range(band, max_y + 1):
+		for x in range(x0, x1 + 1):
+			if img.get_pixel(x, y).a >= FEET_ALPHA:
+				sole_y = maxi(sole_y, y)
+	if sole_y < 0:
+		return Vector2(-1, -1)
+	var sole_band := maxi(sole_y - 6, band)
+	var sum := Vector2.ZERO
+	var n := 0
+	for y in range(sole_band, sole_y + 1):
+		for x in range(x0, x1 + 1):
+			if img.get_pixel(x, y).a < FEET_ALPHA:
+				continue
+			sum += Vector2(float(x) + 0.5, float(y) + 0.5)
+			n += 1
+	if n <= 0:
+		return Vector2(-1, -1)
+	return sum / float(n)
 
 
 func _build_anims() -> void:
@@ -436,18 +630,14 @@ func _face_toward(world_target: Vector2) -> void:
 func _apply_facing_sprite() -> void:
 	if _sprite == null:
 		return
-	## 6 hex sides → front / back / side (+ mirror).
-	if _face_dir.y < -0.35:
-		_sprite.texture = _unit_tex(TEX_BACK)
-		_sprite.flip_h = false
-	elif absf(_face_dir.x) > absf(_face_dir.y) + 0.05:
-		_sprite.texture = _unit_tex(TEX_SIDE)
-		_sprite.flip_h = _face_dir.x > 0.0
-	else:
-		_sprite.texture = _unit_tex(TEX_FRONT)
-		_sprite.flip_h = false
-	if _use_dummy_sprite:
-		_sprite.material = null
+	## Stub faces left; mirror when looking right.
+	var tex := _unit_tex(TEX_STUB)
+	if _sprite.texture != tex:
+		_sprite.texture = tex
+	var face_right := _face_dir.x > 0.05
+	if _sprite.flip_h != face_right:
+		_sprite.flip_h = face_right
+	_sprite.material = null
 	_fit_sprite()
 
 
@@ -466,7 +656,7 @@ func _clear_overlay() -> void:
 func _build_hp_bar() -> void:
 	_hp_root = Node2D.new()
 	_hp_root.name = "HpBar"
-	_hp_root.position = Vector2(0, 2)
+	_hp_root.position = Vector2.ZERO
 	_ui_root.add_child(_hp_root)
 	_hp_bg = ColorRect.new()
 	_hp_bg.color = Color(0.08, 0.08, 0.1, 0.92)
@@ -638,7 +828,7 @@ func _float_label(text: String, col: Color, x_off: float = 0.0, y_off: float = 0
 	lbl.add_theme_constant_override("outline_size", 5)
 	lbl.z_index = 16
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var local_off := Vector2(-20 + x_off, -CAPSULE_HEIGHT - 28.0 - y_off)
+	var local_off := Vector2(-20 + x_off, -_body_px() - 28.0 - y_off)
 	var fx := _fx_layer()
 	if fx != null:
 		fx.add_child(lbl)
@@ -738,6 +928,8 @@ func _on_death_finished() -> void:
 	is_dying = false
 	if _ui_root:
 		_ui_root.visible = false
+	if _head_marker:
+		_head_marker.visible = false
 	if _label:
 		_label.visible = false
 	if _hp_root:
@@ -762,6 +954,8 @@ func _reset_alive_visual() -> void:
 		_model_root.scale = Vector2.ONE
 	if _ui_root:
 		_ui_root.visible = true
+	if _head_marker:
+		_head_marker.visible = true
 	if _label:
 		_label.visible = true
 	if _hp_root:
@@ -840,3 +1034,4 @@ func _apply_posture_visual() -> void:
 			_model_root.scale = Vector2(1.0, 0.58)
 		_:
 			_model_root.scale = Vector2.ONE
+	_sync_drop_shadow()

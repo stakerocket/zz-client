@@ -1,222 +1,30 @@
-[gd_scene load_steps=31 format=3 uid="uid://zonezero_main"]
+[gd_scene format=3 uid="uid://cl5xaltlul3c1"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
-[ext_resource type="Script" path="res://scripts/battle/grid_view.gd" id="2_grid"]
-[ext_resource type="Script" path="res://scripts/net/ws_client.gd" id="3_ws"]
-[ext_resource type="Script" path="res://scripts/battle/battle_controller.gd" id="4_battle"]
-[ext_resource type="Script" path="res://scripts/ui/app_ui.gd" id="5_ui"]
-[ext_resource type="Texture2D" path="res://assets/login_wasteland.jpg" id="6_bg"]
-[ext_resource type="Texture2D" path="res://assets/lobby_bunker.jpg" id="7_lobby_bg"]
+[ext_resource type="Script" uid="uid://pgjmljpryp7c" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://dpwyd25ban13e" path="res://scripts/battle/grid_view.gd" id="2_grid"]
+[ext_resource type="Script" uid="uid://b2obrxyc6ud7p" path="res://scripts/net/ws_client.gd" id="3_ws"]
+[ext_resource type="Script" uid="uid://8du8f3wmoi41" path="res://scripts/battle/battle_controller.gd" id="4_battle"]
+[ext_resource type="Script" uid="uid://2sdm2f1nuyu7" path="res://scripts/ui/app_ui.gd" id="5_ui"]
+[ext_resource type="Texture2D" uid="uid://cva3w3sp48oer" path="res://assets/login/login_wasteland.jpg" id="6_bg"]
+[ext_resource type="Texture2D" uid="uid://c4eclb3y5ccs" path="res://assets/locations/lobby_bunker.jpg" id="7_lobby_bg"]
 
-[sub_resource type="StyleBoxFlat" id="StyleLoginBtnNormal"]
-bg_color = Color(0.62, 0.45, 0.26, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.78, 0.58, 0.34, 1)
+[sub_resource type="StyleBoxFlat" id="StyleChatDockPanel"]
+content_margin_left = 4.0
+content_margin_top = 3.0
+content_margin_right = 4.0
+content_margin_bottom = 3.0
+bg_color = Color(0.05, 0.05, 0.06, 0.42)
+border_color = Color(0, 0, 0, 0)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
-content_margin_left = 14
-content_margin_top = 10
-content_margin_right = 14
-content_margin_bottom = 10
-
-[sub_resource type="StyleBoxFlat" id="StyleLoginBtnHover"]
-bg_color = Color(0.72, 0.53, 0.3, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.88, 0.68, 0.4, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 14
-content_margin_top = 10
-content_margin_right = 14
-content_margin_bottom = 10
-
-[sub_resource type="StyleBoxFlat" id="StyleLoginBtnPressed"]
-bg_color = Color(0.45, 0.32, 0.18, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.6, 0.44, 0.26, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 14
-content_margin_top = 10
-content_margin_right = 14
-content_margin_bottom = 10
-
-[sub_resource type="StyleBoxFlat" id="StyleLobbyBtnNormal"]
-bg_color = Color(0.62, 0.45, 0.26, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.78, 0.58, 0.34, 1)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 8
-content_margin_top = 4
-content_margin_right = 8
-content_margin_bottom = 4
-
-[sub_resource type="StyleBoxFlat" id="StyleLobbyBtnHover"]
-bg_color = Color(0.72, 0.53, 0.3, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.88, 0.68, 0.4, 1)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 8
-content_margin_top = 4
-content_margin_right = 8
-content_margin_bottom = 4
-
-[sub_resource type="StyleBoxFlat" id="StyleLobbyBtnPressed"]
-bg_color = Color(0.45, 0.32, 0.18, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.6, 0.44, 0.26, 1)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 8
-content_margin_top = 4
-content_margin_right = 8
-content_margin_bottom = 4
-
-[sub_resource type="StyleBoxFlat" id="StyleLobbyInvBtnNormal"]
-bg_color = Color(0.62, 0.45, 0.26, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.78, 0.58, 0.34, 1)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 0
-content_margin_top = 0
-content_margin_right = 0
-content_margin_bottom = 0
-
-[sub_resource type="StyleBoxFlat" id="StyleLobbyInvBtnHover"]
-bg_color = Color(0.72, 0.53, 0.3, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.88, 0.68, 0.4, 1)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 0
-content_margin_top = 0
-content_margin_right = 0
-content_margin_bottom = 0
-
-[sub_resource type="StyleBoxFlat" id="StyleLobbyInvBtnPressed"]
-bg_color = Color(0.45, 0.32, 0.18, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.6, 0.44, 0.26, 1)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 0
-content_margin_top = 0
-content_margin_right = 0
-content_margin_bottom = 0
-
-[sub_resource type="StyleBoxFlat" id="StyleChatEdit"]
-bg_color = Color(0.08, 0.08, 0.09, 0.28)
-border_width_left = 0
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
-border_color = Color(0, 0, 0, 0)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 6
-content_margin_top = 3
-content_margin_right = 6
-content_margin_bottom = 3
-
-[sub_resource type="StyleBoxFlat" id="StyleChatEditFocus"]
-bg_color = Color(0.1, 0.1, 0.12, 0.38)
-border_width_left = 0
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
-border_color = Color(0, 0, 0, 0)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 6
-content_margin_top = 3
-content_margin_right = 6
-content_margin_bottom = 3
-
-[sub_resource type="StyleBoxFlat" id="StyleChatSend"]
-bg_color = Color(0.1, 0.1, 0.12, 0.3)
-border_width_left = 0
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
-border_color = Color(0, 0, 0, 0)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 4
-content_margin_top = 2
-content_margin_right = 4
-content_margin_bottom = 2
-
-[sub_resource type="StyleBoxFlat" id="StyleChatSendHover"]
-bg_color = Color(0.16, 0.16, 0.18, 0.45)
-border_width_left = 0
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
-border_color = Color(0, 0, 0, 0)
-corner_radius_top_left = 2
-corner_radius_top_right = 2
-corner_radius_bottom_right = 2
-corner_radius_bottom_left = 2
-content_margin_left = 4
-content_margin_top = 2
-content_margin_right = 4
-content_margin_bottom = 2
 
 [sub_resource type="StyleBoxFlat" id="StyleChatInputFrame"]
+content_margin_left = 3.0
+content_margin_top = 2.0
+content_margin_right = 3.0
+content_margin_bottom = 2.0
 bg_color = Color(0.06, 0.06, 0.07, 0.22)
 border_width_left = 1
 border_width_top = 1
@@ -227,120 +35,168 @@ corner_radius_top_left = 3
 corner_radius_top_right = 3
 corner_radius_bottom_right = 3
 corner_radius_bottom_left = 3
-content_margin_left = 3
-content_margin_top = 2
-content_margin_right = 3
-content_margin_bottom = 2
 
-[sub_resource type="StyleBoxFlat" id="StylePlayersTitle"]
-bg_color = Color(0, 0, 0, 0)
-border_width_bottom = 1
-border_color = Color(0.35, 0.35, 0.35, 0.55)
-content_margin_left = 0
-content_margin_top = 6
-content_margin_right = 0
-content_margin_bottom = 8
+[sub_resource type="StyleBoxFlat" id="StyleChatEdit"]
+content_margin_left = 6.0
+content_margin_top = 3.0
+content_margin_right = 6.0
+content_margin_bottom = 3.0
+bg_color = Color(0.08, 0.08, 0.09, 0.28)
+border_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleChatEditFocus"]
+content_margin_left = 6.0
+content_margin_top = 3.0
+content_margin_right = 6.0
+content_margin_bottom = 3.0
+bg_color = Color(0.1, 0.1, 0.12, 0.38)
+border_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleChatSend"]
+content_margin_left = 4.0
+content_margin_top = 2.0
+content_margin_right = 4.0
+content_margin_bottom = 2.0
+bg_color = Color(0.1, 0.1, 0.12, 0.3)
+border_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleChatSendHover"]
+content_margin_left = 4.0
+content_margin_top = 2.0
+content_margin_right = 4.0
+content_margin_bottom = 2.0
+bg_color = Color(0.16, 0.16, 0.18, 0.45)
+border_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
 
 [sub_resource type="StyleBoxFlat" id="StylePlayerListEmpty"]
 bg_color = Color(0, 0, 0, 0)
 
-[sub_resource type="StyleBoxFlat" id="StyleChatDockPanel"]
-bg_color = Color(0.05, 0.05, 0.06, 0.42)
-border_width_left = 0
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
-border_color = Color(0, 0, 0, 0)
+[sub_resource type="StyleBoxFlat" id="StyleLoginBtnNormal"]
+content_margin_left = 14.0
+content_margin_top = 10.0
+content_margin_right = 14.0
+content_margin_bottom = 10.0
+bg_color = Color(0.62, 0.45, 0.26, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.58, 0.34, 1)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
-content_margin_left = 4
-content_margin_top = 3
-content_margin_right = 4
-content_margin_bottom = 3
 
-[sub_resource type="StyleBoxFlat" id="StylePlayersDockPanel"]
-bg_color = Color(0.05, 0.05, 0.06, 0.42)
+[sub_resource type="StyleBoxFlat" id="StyleLoginBtnPressed"]
+content_margin_left = 14.0
+content_margin_top = 10.0
+content_margin_right = 14.0
+content_margin_bottom = 10.0
+bg_color = Color(0.45, 0.32, 0.18, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.35, 0.35, 0.38, 0.35)
+border_color = Color(0.6, 0.44, 0.26, 1)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
-content_margin_left = 4
-content_margin_top = 3
-content_margin_right = 4
-content_margin_bottom = 3
 
-[sub_resource type="StyleBoxFlat" id="StyleResultPanel"]
-bg_color = Color(0.12, 0.11, 0.1, 0.94)
+[sub_resource type="StyleBoxFlat" id="StyleLoginBtnHover"]
+content_margin_left = 14.0
+content_margin_top = 10.0
+content_margin_right = 14.0
+content_margin_bottom = 10.0
+bg_color = Color(0.72, 0.53, 0.3, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.62, 0.45, 0.26, 1)
-corner_radius_top_left = 6
-corner_radius_top_right = 6
-corner_radius_bottom_right = 6
-corner_radius_bottom_left = 6
-content_margin_left = 28
-content_margin_top = 22
-content_margin_right = 28
-content_margin_bottom = 22
-
-[sub_resource type="StyleBoxFlat" id="StyleBattleHudPanel"]
-bg_color = Color(0.05, 0.05, 0.06, 0.42)
-border_width_left = 0
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
-border_color = Color(0, 0, 0, 0)
+border_color = Color(0.88, 0.68, 0.4, 1)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
-content_margin_left = 4
-content_margin_top = 3
-content_margin_right = 4
-content_margin_bottom = 3
 
-[sub_resource type="StyleBoxFlat" id="StyleBattleSlot"]
-bg_color = Color(0.05, 0.05, 0.06, 0.42)
+[sub_resource type="StyleBoxFlat" id="StylePlayersTitle"]
+content_margin_left = 0.0
+content_margin_top = 6.0
+content_margin_right = 0.0
+content_margin_bottom = 8.0
+bg_color = Color(0, 0, 0, 0)
+border_width_bottom = 1
+border_color = Color(0.35, 0.35, 0.35, 0.55)
+
+[sub_resource type="StyleBoxFlat" id="StyleLobbyInvBtnNormal"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.62, 0.45, 0.26, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.35, 0.35, 0.38, 0.35)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 2
-content_margin_top = 2
-content_margin_right = 2
-content_margin_bottom = 2
+border_color = Color(0.78, 0.58, 0.34, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
 
-[sub_resource type="StyleBoxFlat" id="StyleBattleSlotHover"]
-bg_color = Color(0.16, 0.14, 0.12, 0.78)
+[sub_resource type="StyleBoxFlat" id="StyleLobbyInvBtnPressed"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.45, 0.32, 0.18, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.88, 0.70, 0.40, 0.95)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 2
-content_margin_top = 2
-content_margin_right = 2
-content_margin_bottom = 2
+border_color = Color(0.6, 0.44, 0.26, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
 
-[sub_resource type="StyleBoxFlat" id="StyleEndBtnNormal"]
+[sub_resource type="StyleBoxFlat" id="StyleLobbyInvBtnHover"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.72, 0.53, 0.3, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.88, 0.68, 0.4, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleLobbyBtnNormal"]
+content_margin_left = 8.0
+content_margin_top = 4.0
+content_margin_right = 8.0
+content_margin_bottom = 4.0
 bg_color = Color(0.62, 0.45, 0.26, 1)
 border_width_left = 1
 border_width_top = 1
@@ -351,28 +207,12 @@ corner_radius_top_left = 3
 corner_radius_top_right = 3
 corner_radius_bottom_right = 3
 corner_radius_bottom_left = 3
-content_margin_left = 6
-content_margin_top = 2
-content_margin_right = 6
-content_margin_bottom = 2
 
-[sub_resource type="StyleBoxFlat" id="StyleEndBtnHover"]
-bg_color = Color(0.72, 0.53, 0.3, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.88, 0.68, 0.4, 1)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 6
-content_margin_top = 2
-content_margin_right = 6
-content_margin_bottom = 2
-
-[sub_resource type="StyleBoxFlat" id="StyleEndBtnPressed"]
+[sub_resource type="StyleBoxFlat" id="StyleLobbyBtnPressed"]
+content_margin_left = 8.0
+content_margin_top = 4.0
+content_margin_right = 8.0
+content_margin_bottom = 4.0
 bg_color = Color(0.45, 0.32, 0.18, 1)
 border_width_left = 1
 border_width_top = 1
@@ -383,10 +223,82 @@ corner_radius_top_left = 3
 corner_radius_top_right = 3
 corner_radius_bottom_right = 3
 corner_radius_bottom_left = 3
-content_margin_left = 6
-content_margin_top = 2
-content_margin_right = 6
-content_margin_bottom = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleLobbyBtnHover"]
+content_margin_left = 8.0
+content_margin_top = 4.0
+content_margin_right = 8.0
+content_margin_bottom = 4.0
+bg_color = Color(0.72, 0.53, 0.3, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.88, 0.68, 0.4, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBattleHudPanel"]
+content_margin_left = 4.0
+content_margin_top = 3.0
+content_margin_right = 4.0
+content_margin_bottom = 3.0
+bg_color = Color(0.05, 0.05, 0.06, 0.42)
+border_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleEndBtnNormal"]
+content_margin_left = 6.0
+content_margin_top = 2.0
+content_margin_right = 6.0
+content_margin_bottom = 2.0
+bg_color = Color(0.62, 0.45, 0.26, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.58, 0.34, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleEndBtnPressed"]
+content_margin_left = 6.0
+content_margin_top = 2.0
+content_margin_right = 6.0
+content_margin_bottom = 2.0
+bg_color = Color(0.45, 0.32, 0.18, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.6, 0.44, 0.26, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleEndBtnHover"]
+content_margin_left = 6.0
+content_margin_top = 2.0
+content_margin_right = 6.0
+content_margin_bottom = 2.0
+bg_color = Color(0.72, 0.53, 0.3, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.88, 0.68, 0.4, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
 
 [sub_resource type="StyleBoxFlat" id="StyleBarBG"]
 bg_color = Color(0.05, 0.05, 0.06, 0.42)
@@ -396,7 +308,7 @@ corner_radius_bottom_right = 2
 corner_radius_bottom_left = 2
 
 [sub_resource type="StyleBoxFlat" id="StyleHPFill"]
-bg_color = Color(0.40, 0.52, 0.36, 1)
+bg_color = Color(0.4, 0.52, 0.36, 1)
 corner_radius_top_left = 2
 corner_radius_top_right = 2
 corner_radius_bottom_right = 2
@@ -409,47 +321,92 @@ corner_radius_top_right = 2
 corner_radius_bottom_right = 2
 corner_radius_bottom_left = 2
 
-[node name="Main" type="Node"]
+[sub_resource type="StyleBoxFlat" id="StyleBattleSlot"]
+content_margin_left = 2.0
+content_margin_top = 2.0
+content_margin_right = 2.0
+content_margin_bottom = 2.0
+bg_color = Color(0.05, 0.05, 0.06, 0.42)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.35, 0.35, 0.38, 0.35)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBattleSlotHover"]
+content_margin_left = 2.0
+content_margin_top = 2.0
+content_margin_right = 2.0
+content_margin_bottom = 2.0
+bg_color = Color(0.16, 0.14, 0.12, 0.78)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.88, 0.7, 0.4, 0.95)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleResultPanel"]
+content_margin_left = 28.0
+content_margin_top = 22.0
+content_margin_right = 28.0
+content_margin_bottom = 22.0
+bg_color = Color(0.12, 0.11, 0.1, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.62, 0.45, 0.26, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[node name="Main" type="Node" unique_id=990531015]
 script = ExtResource("1_main")
 
-[node name="Camera2D" type="Camera2D" parent="."]
+[node name="Camera2D" type="Camera2D" parent="." unique_id=296313141]
 enabled = false
 zoom = Vector2(1.15, 1.15)
 
-[node name="World" type="Node2D" parent="."]
+[node name="World" type="Node2D" parent="." unique_id=1683727543]
 visible = false
 
-[node name="Grid" type="Node2D" parent="World"]
-groups=["combat_arena"]
+[node name="Grid" type="Node2D" parent="World" unique_id=60944902]
 script = ExtResource("2_grid")
 
-[node name="GroundLayer" type="Node2D" parent="World/Grid"]
+[node name="GroundLayer" type="Node2D" parent="World/Grid" unique_id=808481851]
 
-[node name="ShadowsLayer" type="Node2D" parent="World/Grid"]
+[node name="HexOverlay" type="Node2D" parent="World/Grid" unique_id=1541510515]
 
-[node name="HexOverlay" type="Node2D" parent="World/Grid"]
-
-[node name="EntitiesYSort" type="Node2D" parent="World/Grid"]
+[node name="EntitiesYSort" type="Node2D" parent="World/Grid" unique_id=88111252]
 y_sort_enabled = true
 
-[node name="Units" type="Node2D" parent="World/Grid/EntitiesYSort"]
+[node name="Units" type="Node2D" parent="World/Grid/EntitiesYSort" unique_id=942934240]
 y_sort_enabled = true
 
-[node name="Props" type="Node2D" parent="World/Grid/EntitiesYSort"]
+[node name="Props" type="Node2D" parent="World/Grid/EntitiesYSort" unique_id=1494145203]
 y_sort_enabled = true
 
-[node name="FXLayer" type="Node2D" parent="World/Grid"]
+[node name="FXLayer" type="Node2D" parent="World/Grid" unique_id=1169216830]
 
-[node name="WSClient" type="Node" parent="."]
+[node name="WSClient" type="Node" parent="." unique_id=1874266247]
 script = ExtResource("3_ws")
 
-[node name="BattleController" type="Node" parent="."]
+[node name="BattleController" type="Node" parent="." unique_id=1102288169]
 script = ExtResource("4_battle")
 
-[node name="UI" type="CanvasLayer" parent="."]
+[node name="UI" type="CanvasLayer" parent="." unique_id=278921027]
 script = ExtResource("5_ui")
 
-[node name="ChatDock" type="PanelContainer" parent="UI"]
+[node name="ChatDock" type="PanelContainer" parent="UI" unique_id=1920293801]
 visible = false
 anchors_preset = 2
 anchor_top = 1.0
@@ -460,62 +417,62 @@ offset_right = 428.0
 offset_bottom = -8.0
 grow_horizontal = 0
 grow_vertical = 0
-mouse_filter = 0
 theme_override_styles/panel = SubResource("StyleChatDockPanel")
 
-[node name="Margin" type="MarginContainer" parent="UI/ChatDock"]
+[node name="Margin" type="MarginContainer" parent="UI/ChatDock" unique_id=777032036]
 layout_mode = 2
 theme_override_constants/margin_left = 2
 theme_override_constants/margin_top = 2
 theme_override_constants/margin_right = 2
 theme_override_constants/margin_bottom = 2
 
-[node name="MainRow" type="HBoxContainer" parent="UI/ChatDock/Margin"]
+[node name="MainRow" type="HBoxContainer" parent="UI/ChatDock/Margin" unique_id=1725678542]
 layout_mode = 2
 theme_override_constants/separation = 4
 
-[node name="ChatCol" type="VBoxContainer" parent="UI/ChatDock/Margin/MainRow"]
+[node name="ChatCol" type="VBoxContainer" parent="UI/ChatDock/Margin/MainRow" unique_id=915368195]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 2
 
-[node name="Tabs" type="TabContainer" parent="UI/ChatDock/Margin/MainRow/ChatCol"]
+[node name="Tabs" type="TabContainer" parent="UI/ChatDock/Margin/MainRow/ChatCol" unique_id=838325131]
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_constants/side_margin = 0
 theme_override_font_sizes/font_size = 9
+current_tab = 0
 
-[node name="Лобби" type="RichTextLabel" parent="UI/ChatDock/Margin/MainRow/ChatCol/Tabs"]
-layout_mode = 2
-bbcode_enabled = true
-scroll_following = true
-fit_content = false
+[node name="Лобби" type="RichTextLabel" parent="UI/ChatDock/Margin/MainRow/ChatCol/Tabs" unique_id=2015913591]
 custom_minimum_size = Vector2(0, 88)
+layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.9, 0.9, 0.92)
 theme_override_font_sizes/normal_font_size = 10
 theme_override_font_sizes/bold_font_size = 10
+bbcode_enabled = true
+scroll_following = true
+metadata/_tab_index = 0
 
-[node name="Бой" type="RichTextLabel" parent="UI/ChatDock/Margin/MainRow/ChatCol/Tabs"]
+[node name="Бой" type="RichTextLabel" parent="UI/ChatDock/Margin/MainRow/ChatCol/Tabs" unique_id=249203486]
 visible = false
-layout_mode = 2
-bbcode_enabled = true
-scroll_following = true
-fit_content = false
 custom_minimum_size = Vector2(0, 88)
+layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.9, 0.9, 0.92)
 theme_override_font_sizes/normal_font_size = 10
 theme_override_font_sizes/bold_font_size = 10
+bbcode_enabled = true
+scroll_following = true
+metadata/_tab_index = 1
 
-[node name="InputFrame" type="PanelContainer" parent="UI/ChatDock/Margin/MainRow/ChatCol"]
+[node name="InputFrame" type="PanelContainer" parent="UI/ChatDock/Margin/MainRow/ChatCol" unique_id=554278970]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleChatInputFrame")
 
-[node name="InputRow" type="HBoxContainer" parent="UI/ChatDock/Margin/MainRow/ChatCol/InputFrame"]
+[node name="InputRow" type="HBoxContainer" parent="UI/ChatDock/Margin/MainRow/ChatCol/InputFrame" unique_id=2032413083]
 custom_minimum_size = Vector2(0, 22)
 layout_mode = 2
 theme_override_constants/separation = 3
 
-[node name="ChatEdit" type="LineEdit" parent="UI/ChatDock/Margin/MainRow/ChatCol/InputFrame/InputRow"]
+[node name="ChatEdit" type="LineEdit" parent="UI/ChatDock/Margin/MainRow/ChatCol/InputFrame/InputRow" unique_id=438226361]
 custom_minimum_size = Vector2(0, 22)
 layout_mode = 2
 size_flags_horizontal = 3
@@ -523,44 +480,41 @@ theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.95)
 theme_override_colors/font_placeholder_color = Color(0.6, 0.6, 0.6, 0.55)
 theme_override_font_sizes/font_size = 10
 theme_override_styles/normal = SubResource("StyleChatEdit")
-theme_override_styles/focus = SubResource("StyleChatEditFocus")
 theme_override_styles/read_only = SubResource("StyleChatEdit")
+theme_override_styles/focus = SubResource("StyleChatEditFocus")
 placeholder_text = "Сообщение..."
 
-[node name="SendBtn" type="Button" parent="UI/ChatDock/Margin/MainRow/ChatCol/InputFrame/InputRow"]
+[node name="SendBtn" type="Button" parent="UI/ChatDock/Margin/MainRow/ChatCol/InputFrame/InputRow" unique_id=735495547]
 custom_minimum_size = Vector2(28, 22)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.82, 0.82, 0.82, 0.9)
 theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
 theme_override_font_sizes/font_size = 11
 theme_override_styles/normal = SubResource("StyleChatSend")
-theme_override_styles/hover = SubResource("StyleChatSendHover")
 theme_override_styles/pressed = SubResource("StyleChatSend")
-theme_override_styles/focus = SubResource("StyleChatSend")
+theme_override_styles/hover = SubResource("StyleChatSendHover")
 theme_override_styles/disabled = SubResource("StyleChatSend")
+theme_override_styles/focus = SubResource("StyleChatSend")
 text = "↑"
-flat = false
 
-[node name="PlayersCol" type="VBoxContainer" parent="UI/ChatDock/Margin/MainRow"]
+[node name="PlayersCol" type="VBoxContainer" parent="UI/ChatDock/Margin/MainRow" unique_id=798889686]
 custom_minimum_size = Vector2(110, 0)
 layout_mode = 2
 theme_override_constants/separation = 2
 
-[node name="PlayerList" type="ItemList" parent="UI/ChatDock/Margin/MainRow/PlayersCol"]
+[node name="PlayerList" type="ItemList" parent="UI/ChatDock/Margin/MainRow/PlayersCol" unique_id=2128949908]
 layout_mode = 2
 size_flags_vertical = 3
 focus_mode = 0
-allow_rmb_select = false
-allow_reselect = false
-theme_override_font_sizes/font_size = 10
 theme_override_colors/guide_color = Color(0, 0, 0, 0)
 theme_override_constants/v_separation = 2
+theme_override_font_sizes/font_size = 10
 theme_override_styles/selected = SubResource("StylePlayerListEmpty")
 theme_override_styles/selected_focus = SubResource("StylePlayerListEmpty")
-theme_override_styles/cursor = SubResource("StylePlayerListEmpty")
 theme_override_styles/cursor_unfocused = SubResource("StylePlayerListEmpty")
+theme_override_styles/cursor = SubResource("StylePlayerListEmpty")
 
-[node name="LoginScreen" type="Control" parent="UI"]
+[node name="LoginScreen" type="Control" parent="UI" unique_id=926302631]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -568,7 +522,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Background" type="TextureRect" parent="UI/LoginScreen"]
+[node name="Background" type="TextureRect" parent="UI/LoginScreen" unique_id=67380473]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -580,7 +534,7 @@ texture = ExtResource("6_bg")
 expand_mode = 1
 stretch_mode = 6
 
-[node name="Dim" type="ColorRect" parent="UI/LoginScreen"]
+[node name="Dim" type="ColorRect" parent="UI/LoginScreen" unique_id=340478113]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -590,7 +544,7 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.05, 0.04, 0.03, 0.45)
 
-[node name="Center" type="CenterContainer" parent="UI/LoginScreen"]
+[node name="Center" type="CenterContainer" parent="UI/LoginScreen" unique_id=196137087]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -598,11 +552,11 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Panel" type="PanelContainer" parent="UI/LoginScreen/Center"]
+[node name="Panel" type="PanelContainer" parent="UI/LoginScreen/Center" unique_id=567906685]
 custom_minimum_size = Vector2(400, 240)
 layout_mode = 2
 
-[node name="Margin" type="MarginContainer" parent="UI/LoginScreen/Center/Panel"]
+[node name="Margin" type="MarginContainer" parent="UI/LoginScreen/Center/Panel" unique_id=1928502834]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -611,46 +565,46 @@ theme_override_constants/margin_top = 24
 theme_override_constants/margin_right = 24
 theme_override_constants/margin_bottom = 24
 
-[node name="InnerCenter" type="CenterContainer" parent="UI/LoginScreen/Center/Panel/Margin"]
+[node name="InnerCenter" type="CenterContainer" parent="UI/LoginScreen/Center/Panel/Margin" unique_id=929121707]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="VBox" type="VBoxContainer" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter"]
+[node name="VBox" type="VBoxContainer" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter" unique_id=1014863792]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="Hint" type="Label" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox"]
+[node name="Hint" type="Label" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox" unique_id=1006541976]
 layout_mode = 2
 text = "Введите ник, чтобы войти в лобби"
 horizontal_alignment = 1
 autowrap_mode = 3
 
-[node name="NickEdit" type="LineEdit" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox"]
-layout_mode = 2
+[node name="NickEdit" type="LineEdit" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox" unique_id=2021692868]
 custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
 placeholder_text = "Ник"
 alignment = 1
 
-[node name="ContinueBtn" type="Button" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox"]
+[node name="ContinueBtn" type="Button" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox" unique_id=409281734]
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
-theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_colors/font_pressed_color = Color(0.9, 0.84, 0.72, 1)
+theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_font_sizes/font_size = 16
 theme_override_styles/normal = SubResource("StyleLoginBtnNormal")
-theme_override_styles/hover = SubResource("StyleLoginBtnHover")
 theme_override_styles/pressed = SubResource("StyleLoginBtnPressed")
+theme_override_styles/hover = SubResource("StyleLoginBtnHover")
 theme_override_styles/focus = SubResource("StyleLoginBtnHover")
 text = "Войти в лобби"
 
-[node name="ErrorLabel" type="Label" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox"]
+[node name="ErrorLabel" type="Label" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox" unique_id=106188846]
 layout_mode = 2
-horizontal_alignment = 1
 theme_override_colors/font_color = Color(0.62, 0.62, 0.64, 1)
+horizontal_alignment = 1
 
-[node name="LobbyScreen" type="Control" parent="UI"]
+[node name="LobbyScreen" type="Control" parent="UI" unique_id=1069340205]
 visible = false
 layout_mode = 3
 anchors_preset = 15
@@ -659,7 +613,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Background" type="TextureRect" parent="UI/LobbyScreen"]
+[node name="Background" type="TextureRect" parent="UI/LobbyScreen" unique_id=577200091]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -671,7 +625,7 @@ texture = ExtResource("7_lobby_bg")
 expand_mode = 1
 stretch_mode = 6
 
-[node name="Dim" type="ColorRect" parent="UI/LobbyScreen"]
+[node name="Dim" type="ColorRect" parent="UI/LobbyScreen" unique_id=818353299]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -681,7 +635,7 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.04, 0.05, 0.04, 0.4)
 
-[node name="PlayerCard" type="PanelContainer" parent="UI/LobbyScreen"]
+[node name="PlayerCard" type="PanelContainer" parent="UI/LobbyScreen" unique_id=1493118988]
 layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
@@ -692,11 +646,11 @@ offset_right = -2.0
 offset_bottom = 268.0
 grow_horizontal = 0
 
-[node name="VBox" type="VBoxContainer" parent="UI/LobbyScreen/PlayerCard"]
+[node name="VBox" type="VBoxContainer" parent="UI/LobbyScreen/PlayerCard" unique_id=1144721097]
 layout_mode = 2
 theme_override_constants/separation = 0
 
-[node name="CardTitle" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox"]
+[node name="CardTitle" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox" unique_id=1181227619]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 0
@@ -706,7 +660,7 @@ theme_override_styles/normal = SubResource("StylePlayersTitle")
 text = "Nick"
 horizontal_alignment = 1
 
-[node name="InfoMargin" type="MarginContainer" parent="UI/LobbyScreen/PlayerCard/VBox"]
+[node name="InfoMargin" type="MarginContainer" parent="UI/LobbyScreen/PlayerCard/VBox" unique_id=2009291118]
 layout_mode = 2
 size_flags_vertical = 0
 theme_override_constants/margin_left = 4
@@ -714,82 +668,72 @@ theme_override_constants/margin_top = 1
 theme_override_constants/margin_right = 4
 theme_override_constants/margin_bottom = 3
 
-[node name="InfoVBox" type="VBoxContainer" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin"]
+[node name="InfoVBox" type="VBoxContainer" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin" unique_id=618702884]
 layout_mode = 2
 theme_override_constants/separation = 0
 
-[node name="LevelLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="LevelLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=1538818821]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Уровень: —"
-horizontal_alignment = 0
 
-[node name="StrLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="StrLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=184205444]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Сила: —"
-horizontal_alignment = 0
 
-[node name="AgiLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="AgiLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=1413255908]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Ловкость: —"
-horizontal_alignment = 0
 
-[node name="EndLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="EndLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=1177688768]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Выносливость: —"
-horizontal_alignment = 0
 
-[node name="IntuLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="IntuLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=1924138891]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Интуиция: —"
-horizontal_alignment = 0
 
-[node name="AccLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="AccLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=1690773716]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Меткость: —"
-horizontal_alignment = 0
 
-[node name="IntLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="IntLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=248876865]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Интеллект: —"
-horizontal_alignment = 0
 
-[node name="HPLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="HPLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=1976972202]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "ХП: —"
-horizontal_alignment = 0
 
-[node name="APLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="APLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=428674744]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "ОД: —"
-horizontal_alignment = 0
 
-[node name="CarryLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox"]
+[node name="CarryLabel" type="Label" parent="UI/LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox" unique_id=269397076]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "Вес: —"
-horizontal_alignment = 0
 
-[node name="InventoryBtn" type="Button" parent="UI/LobbyScreen/PlayerCard/VBox"]
+[node name="InventoryBtn" type="Button" parent="UI/LobbyScreen/PlayerCard/VBox" unique_id=1976461744]
 custom_minimum_size = Vector2(0, 20)
 layout_mode = 2
-theme_override_font_sizes/font_size = 10
 theme_override_colors/font_color = Color(0.95, 0.9, 0.8, 1)
+theme_override_font_sizes/font_size = 10
 theme_override_styles/normal = SubResource("StyleLobbyInvBtnNormal")
-theme_override_styles/hover = SubResource("StyleLobbyInvBtnHover")
 theme_override_styles/pressed = SubResource("StyleLobbyInvBtnPressed")
+theme_override_styles/hover = SubResource("StyleLobbyInvBtnHover")
 theme_override_styles/focus = SubResource("StyleLobbyInvBtnHover")
 text = "Инвентарь"
 
-[node name="FindCenter" type="CenterContainer" parent="UI/LobbyScreen"]
+[node name="FindCenter" type="CenterContainer" parent="UI/LobbyScreen" unique_id=1535631761]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -799,22 +743,22 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="FindBtn" type="Button" parent="UI/LobbyScreen/FindCenter"]
+[node name="FindBtn" type="Button" parent="UI/LobbyScreen/FindCenter" unique_id=1661049823]
 custom_minimum_size = Vector2(140, 32)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
-theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_colors/font_pressed_color = Color(0.9, 0.84, 0.72, 1)
+theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_colors/font_disabled_color = Color(0.75, 0.68, 0.55, 0.7)
 theme_override_font_sizes/font_size = 13
 theme_override_styles/normal = SubResource("StyleLobbyBtnNormal")
-theme_override_styles/hover = SubResource("StyleLobbyBtnHover")
 theme_override_styles/pressed = SubResource("StyleLobbyBtnPressed")
+theme_override_styles/hover = SubResource("StyleLobbyBtnHover")
 theme_override_styles/disabled = SubResource("StyleLobbyBtnPressed")
 theme_override_styles/focus = SubResource("StyleLobbyBtnHover")
 text = "Найти бой"
 
-[node name="BattleHud" type="Control" parent="UI"]
+[node name="BattleHud" type="Control" parent="UI" unique_id=1371044149]
 visible = false
 layout_mode = 3
 anchors_preset = 15
@@ -824,7 +768,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="TurnBar" type="PanelContainer" parent="UI/BattleHud"]
+[node name="TurnBar" type="PanelContainer" parent="UI/BattleHud" unique_id=273998137]
 layout_mode = 1
 anchors_preset = 5
 anchor_left = 0.5
@@ -836,33 +780,33 @@ offset_bottom = 38.0
 grow_horizontal = 2
 theme_override_styles/panel = SubResource("StyleBattleHudPanel")
 
-[node name="VBox" type="VBoxContainer" parent="UI/BattleHud/TurnBar"]
+[node name="VBox" type="VBoxContainer" parent="UI/BattleHud/TurnBar" unique_id=742112934]
 layout_mode = 2
 theme_override_constants/separation = 1
 
-[node name="TurnTimerLabel" type="Label" parent="UI/BattleHud/TurnBar/VBox"]
+[node name="TurnTimerLabel" type="Label" parent="UI/BattleHud/TurnBar/VBox" unique_id=508670627]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.92, 0.9, 0.86, 1)
 theme_override_font_sizes/font_size = 9
 text = "Ход 1 | 0:30"
 horizontal_alignment = 1
 
-[node name="EndBtn" type="Button" parent="UI/BattleHud/TurnBar/VBox"]
+[node name="EndBtn" type="Button" parent="UI/BattleHud/TurnBar/VBox" unique_id=1058800557]
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
-theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_colors/font_pressed_color = Color(0.9, 0.84, 0.72, 1)
+theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_colors/font_disabled_color = Color(0.75, 0.68, 0.55, 0.7)
 theme_override_font_sizes/font_size = 8
 theme_override_styles/normal = SubResource("StyleEndBtnNormal")
-theme_override_styles/hover = SubResource("StyleEndBtnHover")
 theme_override_styles/pressed = SubResource("StyleEndBtnPressed")
+theme_override_styles/hover = SubResource("StyleEndBtnHover")
 theme_override_styles/disabled = SubResource("StyleEndBtnPressed")
 theme_override_styles/focus = SubResource("StyleEndBtnHover")
 text = "Завершить"
 
-[node name="CharDock" type="PanelContainer" parent="UI/BattleHud"]
+[node name="CharDock" type="PanelContainer" parent="UI/BattleHud" unique_id=1233776807]
 layout_mode = 1
 anchors_preset = 7
 anchor_left = 0.5
@@ -877,46 +821,44 @@ grow_horizontal = 2
 grow_vertical = 0
 theme_override_styles/panel = SubResource("StyleBattleHudPanel")
 
-[node name="VBox" type="VBoxContainer" parent="UI/BattleHud/CharDock"]
+[node name="VBox" type="VBoxContainer" parent="UI/BattleHud/CharDock" unique_id=1223920113]
 layout_mode = 2
 theme_override_constants/separation = 2
 
-[node name="TopRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox"]
+[node name="TopRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox" unique_id=1426898709]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 5
-alignment = 0
 
-[node name="VitalCol" type="VBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow"]
+[node name="VitalCol" type="VBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow" unique_id=665112141]
 custom_minimum_size = Vector2(62, 0)
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_constants/separation = 3
 alignment = 1
 
-[node name="HPRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol"]
+[node name="HPRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol" unique_id=2024093007]
 layout_mode = 2
 theme_override_constants/separation = 2
 
-[node name="HPCaption" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow"]
+[node name="HPCaption" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow" unique_id=612758353]
 custom_minimum_size = Vector2(14, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 7
 text = "ХП"
 vertical_alignment = 1
 
-[node name="HPBar" type="ProgressBar" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow"]
+[node name="HPBar" type="ProgressBar" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow" unique_id=206392846]
 custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
 theme_override_styles/background = SubResource("StyleBarBG")
 theme_override_styles/fill = SubResource("StyleHPFill")
-max_value = 100.0
 value = 100.0
 show_percentage = false
 
-[node name="HPValue" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow"]
+[node name="HPValue" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/HPRow" unique_id=530540961]
 custom_minimum_size = Vector2(16, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 7
@@ -924,18 +866,18 @@ text = "100"
 horizontal_alignment = 2
 vertical_alignment = 1
 
-[node name="APRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol"]
+[node name="APRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol" unique_id=1299443738]
 layout_mode = 2
 theme_override_constants/separation = 2
 
-[node name="APCaption" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow"]
+[node name="APCaption" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow" unique_id=2030428998]
 custom_minimum_size = Vector2(14, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 7
 text = "ОД"
 vertical_alignment = 1
 
-[node name="APBar" type="ProgressBar" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow"]
+[node name="APBar" type="ProgressBar" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow" unique_id=1454108672]
 custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
 size_flags_horizontal = 3
@@ -946,7 +888,7 @@ max_value = 10.0
 value = 10.0
 show_percentage = false
 
-[node name="APValue" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow"]
+[node name="APValue" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/VitalCol/APRow" unique_id=2000301188]
 custom_minimum_size = Vector2(16, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 7
@@ -954,21 +896,21 @@ text = "10"
 horizontal_alignment = 2
 vertical_alignment = 1
 
-[node name="QuickBar" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow"]
+[node name="QuickBar" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/TopRow" unique_id=1184979374]
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_constants/separation = 2
 alignment = 1
 
-[node name="Quick0" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
+[node name="Quick0" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar" unique_id=1699176759]
 custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick0"]
+[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick0" unique_id=1876129522]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -983,7 +925,7 @@ mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick0"]
+[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick0" unique_id=1816373207]
 layout_mode = 1
 anchors_preset = 3
 anchor_left = 1.0
@@ -1002,17 +944,16 @@ theme_override_constants/outline_size = 2
 theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
-mouse_filter = 2
 
-[node name="Quick1" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
+[node name="Quick1" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar" unique_id=357832999]
 custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick1"]
+[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick1" unique_id=1616546919]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -1027,7 +968,7 @@ mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick1"]
+[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick1" unique_id=756809993]
 layout_mode = 1
 anchors_preset = 3
 anchor_left = 1.0
@@ -1046,17 +987,16 @@ theme_override_constants/outline_size = 2
 theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
-mouse_filter = 2
 
-[node name="Quick2" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
+[node name="Quick2" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar" unique_id=1570519255]
 custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick2"]
+[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick2" unique_id=12461893]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -1071,7 +1011,7 @@ mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick2"]
+[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick2" unique_id=819008849]
 layout_mode = 1
 anchors_preset = 3
 anchor_left = 1.0
@@ -1090,17 +1030,16 @@ theme_override_constants/outline_size = 2
 theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
-mouse_filter = 2
 
-[node name="Quick3" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar"]
+[node name="Quick3" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar" unique_id=1389598370]
 custom_minimum_size = Vector2(42, 45)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick3"]
+[node name="Icon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick3" unique_id=672464512]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -1115,7 +1054,7 @@ mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick3"]
+[node name="CountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/TopRow/QuickBar/Quick3" unique_id=788078367]
 layout_mode = 1
 anchors_preset = 3
 anchor_left = 1.0
@@ -1134,121 +1073,118 @@ theme_override_constants/outline_size = 2
 theme_override_font_sizes/font_size = 9
 horizontal_alignment = 2
 vertical_alignment = 2
-mouse_filter = 2
 
-[node name="BattleInvBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow"]
+[node name="BattleInvBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow" unique_id=244932320]
 custom_minimum_size = Vector2(22, 45)
 layout_mode = 2
 size_flags_vertical = 4
 focus_mode = 0
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
-theme_override_styles/focus = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/disabled = SubResource("StyleBattleSlot")
+theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="UndoBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow"]
+[node name="UndoBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/TopRow" unique_id=1507672359]
 custom_minimum_size = Vector2(22, 45)
 layout_mode = 2
 size_flags_vertical = 4
-focus_mode = 0
-theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
-theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
-theme_override_styles/focus = SubResource("StyleBattleSlotHover")
-theme_override_styles/disabled = SubResource("StyleBattleSlot")
 tooltip_text = "Отменить последнее действие"
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBattleSlot")
+theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
+theme_override_styles/disabled = SubResource("StyleBattleSlot")
+theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="ActionRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox"]
+[node name="ActionRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox" unique_id=1517277764]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 3
 
-[node name="QuickGrid" type="GridContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow"]
+[node name="QuickGrid" type="GridContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow" unique_id=1493467744]
 custom_minimum_size = Vector2(48, 48)
 layout_mode = 2
 theme_override_constants/h_separation = 2
 theme_override_constants/v_separation = 2
 columns = 2
 
-[node name="StandBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
+[node name="StandBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid" unique_id=92230491]
 custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="RunBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
+[node name="RunBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid" unique_id=126581666]
 custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="SitBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
+[node name="SitBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid" unique_id=1334889673]
 custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="CoverBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid"]
+[node name="CoverBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow/QuickGrid" unique_id=1770047326]
 custom_minimum_size = Vector2(22, 22)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
 theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="WeaponBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow"]
+[node name="WeaponBtn" type="Button" parent="UI/BattleHud/CharDock/VBox/ActionRow" unique_id=1445546651]
 custom_minimum_size = Vector2(102, 51)
+clip_contents = true
 layout_mode = 2
 size_flags_horizontal = 0
-focus_mode = 0
-clip_contents = true
-theme_override_styles/normal = SubResource("StyleBattleSlot")
-theme_override_styles/hover = SubResource("StyleBattleSlotHover")
-theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
-theme_override_styles/focus = SubResource("StyleBattleSlotHover")
-theme_override_styles/disabled = SubResource("StyleBattleSlot")
 tooltip_text = "Перезарядка"
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBattleSlot")
+theme_override_styles/pressed = SubResource("StyleBattleSlotHover")
+theme_override_styles/hover = SubResource("StyleBattleSlotHover")
+theme_override_styles/disabled = SubResource("StyleBattleSlot")
+theme_override_styles/focus = SubResource("StyleBattleSlotHover")
 
-[node name="ReloadRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn"]
+[node name="ReloadRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn" unique_id=1103685670]
 layout_mode = 1
-anchors_preset = 0
 offset_left = 2.0
 offset_top = 2.0
 offset_right = 58.0
 offset_bottom = 13.0
-theme_override_constants/separation = 1
 mouse_filter = 2
+theme_override_constants/separation = 1
 
-[node name="ReloadIcon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/ReloadRow"]
+[node name="ReloadIcon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/ReloadRow" unique_id=462070518]
 custom_minimum_size = Vector2(11, 11)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="ReloadCostLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/ReloadRow"]
+[node name="ReloadCostLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/ReloadRow" unique_id=2062975425]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.92)
 theme_override_font_sizes/font_size = 7
 text = "6 ОД"
-mouse_filter = 2
 
-[node name="RifleIcon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn"]
+[node name="RifleIcon" type="TextureRect" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn" unique_id=459816896]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
@@ -1265,7 +1201,7 @@ mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="AmmoRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn"]
+[node name="AmmoRow" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn" unique_id=535844053]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
@@ -1278,24 +1214,23 @@ offset_right = 34.0
 offset_bottom = 21.0
 grow_horizontal = 2
 grow_vertical = 2
-alignment = 1
-theme_override_constants/separation = 2
 mouse_filter = 2
+theme_override_constants/separation = 2
+alignment = 1
 
-[node name="AmmoCol" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/AmmoRow"]
+[node name="AmmoCol" type="HBoxContainer" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/AmmoRow" unique_id=645912802]
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_constants/separation = 0
 mouse_filter = 2
+theme_override_constants/separation = 0
 
-[node name="AmmoCountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/AmmoRow"]
+[node name="AmmoCountLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn/AmmoRow" unique_id=1453256725]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.92)
 theme_override_font_sizes/font_size = 7
 text = "6/30"
-mouse_filter = 2
 
-[node name="ShotCostLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn"]
+[node name="ShotCostLabel" type="Label" parent="UI/BattleHud/CharDock/VBox/ActionRow/WeaponBtn" unique_id=1880395104]
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
@@ -1308,9 +1243,8 @@ grow_vertical = 0
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 0.92)
 theme_override_font_sizes/font_size = 7
 text = "Од: 3"
-mouse_filter = 2
 
-[node name="ResultOverlay" type="Control" parent="UI/BattleHud"]
+[node name="ResultOverlay" type="Control" parent="UI/BattleHud" unique_id=1319308229]
 visible = false
 layout_mode = 1
 anchors_preset = 15
@@ -1318,19 +1252,17 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-mouse_filter = 0
 
-[node name="Dim" type="ColorRect" parent="UI/BattleHud/ResultOverlay"]
+[node name="Dim" type="ColorRect" parent="UI/BattleHud/ResultOverlay" unique_id=526522458]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-mouse_filter = 0
 color = Color(0.04, 0.03, 0.02, 0.62)
 
-[node name="Center" type="CenterContainer" parent="UI/BattleHud/ResultOverlay"]
+[node name="Center" type="CenterContainer" parent="UI/BattleHud/ResultOverlay" unique_id=1633555625]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -1339,38 +1271,37 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Panel" type="PanelContainer" parent="UI/BattleHud/ResultOverlay/Center"]
+[node name="Panel" type="PanelContainer" parent="UI/BattleHud/ResultOverlay/Center" unique_id=1854314998]
 custom_minimum_size = Vector2(320, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleResultPanel")
 
-[node name="VBox" type="VBoxContainer" parent="UI/BattleHud/ResultOverlay/Center/Panel"]
+[node name="VBox" type="VBoxContainer" parent="UI/BattleHud/ResultOverlay/Center/Panel" unique_id=1949172844]
 layout_mode = 2
 theme_override_constants/separation = 14
 
-[node name="Title" type="Label" parent="UI/BattleHud/ResultOverlay/Center/Panel/VBox"]
+[node name="Title" type="Label" parent="UI/BattleHud/ResultOverlay/Center/Panel/VBox" unique_id=142406467]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
 theme_override_font_sizes/font_size = 26
 text = "Бой окончен"
 horizontal_alignment = 1
 
-[node name="ResultLabel" type="Label" parent="UI/BattleHud/ResultOverlay/Center/Panel/VBox"]
+[node name="ResultLabel" type="Label" parent="UI/BattleHud/ResultOverlay/Center/Panel/VBox" unique_id=845042415]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.8, 0.7, 1)
 theme_override_font_sizes/font_size = 16
-text = ""
 horizontal_alignment = 1
 
-[node name="LobbyBtn" type="Button" parent="UI/BattleHud/ResultOverlay/Center/Panel/VBox"]
+[node name="LobbyBtn" type="Button" parent="UI/BattleHud/ResultOverlay/Center/Panel/VBox" unique_id=1473333486]
 custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
-theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_colors/font_pressed_color = Color(0.9, 0.84, 0.72, 1)
+theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
 theme_override_font_sizes/font_size = 16
 theme_override_styles/normal = SubResource("StyleLoginBtnNormal")
-theme_override_styles/hover = SubResource("StyleLoginBtnHover")
 theme_override_styles/pressed = SubResource("StyleLoginBtnPressed")
+theme_override_styles/hover = SubResource("StyleLoginBtnHover")
 theme_override_styles/focus = SubResource("StyleLoginBtnHover")
 text = "Вернуться в лобби"

@@ -1,7 +1,7 @@
 ﻿extends Node
 
-const ZOOM_DEFAULT := 1.15
-const ZOOM_OVERVIEW := 0.7
+const ZOOM_DEFAULT := 1.0
+const ZOOM_OVERVIEW := 0.6
 const ZOOM_TWEEN_SEC := 0.16
 const PAN_KEY_SPEED := 420.0 ## world px / sec at zoom 1
 const RMB_DRAG_PX := 6.0

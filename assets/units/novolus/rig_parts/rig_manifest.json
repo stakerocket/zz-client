@@ -1,0 +1,264 @@
+{
+	"canvas": {
+		"align": "center",
+		"h": 284,
+		"w": 291
+	},
+	"files": {
+		"arm_left_lower.png": {
+			"canvas": "canvas/arm_left_lower.png",
+			"cropped": "cropped/arm_left_lower.png",
+			"h": 94,
+			"source_box": [
+				354,
+				369,
+				151,
+				86
+			],
+			"w": 159
+		},
+		"arm_left_shoulder.png": {
+			"canvas": "canvas/arm_left_shoulder.png",
+			"cropped": "cropped/arm_left_shoulder.png",
+			"h": 108,
+			"source_box": [
+				453,
+				271,
+				63,
+				100
+			],
+			"w": 71
+		},
+		"arm_left_upper.png": {
+			"canvas": "canvas/arm_left_upper.png",
+			"cropped": "cropped/arm_left_upper.png",
+			"h": 106,
+			"source_box": [
+				363,
+				264,
+				75,
+				98
+			],
+			"w": 83
+		},
+		"arm_right_hand.png": {
+			"canvas": "canvas/arm_right_hand.png",
+			"cropped": "cropped/arm_right_hand.png",
+			"h": 87,
+			"source_box": [
+				771,
+				366,
+				111,
+				79
+			],
+			"w": 119
+		},
+		"arm_right_lower.png": {
+			"canvas": "canvas/arm_right_lower.png",
+			"cropped": "cropped/arm_right_lower.png",
+			"h": 85,
+			"source_box": [
+				666,
+				378,
+				69,
+				77
+			],
+			"w": 77
+		},
+		"arm_right_shoulder.png": {
+			"canvas": "canvas/arm_right_shoulder.png",
+			"cropped": "cropped/arm_right_shoulder.png",
+			"h": 99,
+			"source_box": [
+				763,
+				266,
+				64,
+				91
+			],
+			"w": 72
+		},
+		"arm_right_upper.png": {
+			"canvas": "canvas/arm_right_upper.png",
+			"cropped": "cropped/arm_right_upper.png",
+			"h": 104,
+			"source_box": [
+				681,
+				276,
+				68,
+				96
+			],
+			"w": 76
+		},
+		"backpack.png": {
+			"canvas": "canvas/backpack.png",
+			"cropped": "cropped/backpack.png",
+			"h": 185,
+			"source_box": [
+				413,
+				516,
+				150,
+				177
+			],
+			"w": 158
+		},
+		"head_helmet.png": {
+			"canvas": "canvas/head_helmet.png",
+			"cropped": "cropped/head_helmet.png",
+			"h": 126,
+			"source_box": [
+				309,
+				58,
+				124,
+				135
+			],
+			"w": 132
+		},
+		"leg_left_lower.png": {
+			"canvas": "canvas/leg_left_lower.png",
+			"cropped": "cropped/leg_left_lower.png",
+			"h": 171,
+			"source_box": [
+				81,
+				572,
+				90,
+				163
+			],
+			"w": 98
+		},
+		"leg_left_upper.png": {
+			"canvas": "canvas/leg_left_upper.png",
+			"cropped": "cropped/leg_left_upper.png",
+			"h": 143,
+			"source_box": [
+				107,
+				437,
+				88,
+				135
+			],
+			"w": 96
+		},
+		"leg_right_lower.png": {
+			"canvas": "canvas/leg_right_lower.png",
+			"cropped": "cropped/leg_right_lower.png",
+			"h": 163,
+			"source_box": [
+				265,
+				549,
+				85,
+				155
+			],
+			"w": 93
+		},
+		"leg_right_upper.png": {
+			"canvas": "canvas/leg_right_upper.png",
+			"cropped": "cropped/leg_right_upper.png",
+			"h": 128,
+			"source_box": [
+				223,
+				432,
+				93,
+				120
+			],
+			"w": 101
+		},
+		"pelvis_belt.png": {
+			"canvas": "canvas/pelvis_belt.png",
+			"cropped": "cropped/pelvis_belt.png",
+			"h": 123,
+			"source_box": [
+				712,
+				76,
+				155,
+				115
+			],
+			"w": 163
+		},
+		"preview_assembled.png": {
+			"h": 284,
+			"w": 210
+		},
+		"torso_vest.png": {
+			"canvas": "canvas/torso_vest.png",
+			"cropped": "cropped/torso_vest.png",
+			"h": 202,
+			"source_box": [
+				493,
+				54,
+				144,
+				194
+			],
+			"w": 152
+		},
+		"weapon_ammo_belt.png": {
+			"canvas": "canvas/weapon_ammo_belt.png",
+			"cropped": "cropped/weapon_ammo_belt.png",
+			"h": 136,
+			"source_box": [
+				817,
+				480,
+				156,
+				128
+			],
+			"w": 164
+		},
+		"weapon_minigun.png": {
+			"canvas": "canvas/weapon_minigun.png",
+			"cropped": "cropped/weapon_minigun.png",
+			"h": 157,
+			"source_box": [
+				596,
+				555,
+				283,
+				149
+			],
+			"w": 291
+		}
+	},
+	"joints_on_preview": {
+		"elbow_left": [
+			40,
+			140
+		],
+		"elbow_right": [
+			132,
+			140
+		],
+		"minigun_grip": [
+			134,
+			150
+		],
+		"neck": [
+			80,
+			78
+		],
+		"shoulder_left": [
+			46,
+			102
+		],
+		"shoulder_right": [
+			112,
+			108
+		]
+	},
+	"padding_px": 4,
+	"source": "source_sheet.png",
+	"z_order": [
+		"backpack",
+		"leg_left_upper",
+		"leg_left_lower",
+		"leg_right_upper",
+		"leg_right_lower",
+		"arm_left_upper",
+		"arm_left_shoulder",
+		"arm_left_lower",
+		"pelvis_belt",
+		"torso_vest",
+		"head_helmet",
+		"arm_right_upper",
+		"arm_right_shoulder",
+		"arm_right_lower",
+		"arm_right_hand",
+		"weapon_minigun",
+		"weapon_ammo_belt"
+	]
+}

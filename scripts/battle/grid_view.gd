@@ -15,6 +15,7 @@ const GROUND_TEX_PATH := "res://assets/maps/bg.jpg"
 const HEX_TEX_PATH := "res://assets/battle/hex_80x40.png"
 const COVER_LOW_TEX_PATH := "res://assets/battle/cover_low_80x50.png"
 const COVER_HIGH_TEX_PATH := "res://assets/battle/cover_high_80x110.png"
+const CONCRETE_BARRIER_SCENE := preload("res://scenes/props/concrete_barrier.tscn")
 ## Editor / runtime snap guidance: half of the 80×40 dimetric tile.
 const SNAP_PX := Vector2(40.0, 20.0)
 
@@ -37,7 +38,6 @@ var _props_root: Node2D
 var _ground: Sprite2D
 var _path_label: Label
 var _ground_layer: Node2D
-var _shadows_layer: Node2D
 var _hex_overlay: Node2D
 var _entities: Node2D
 var _fx_layer: Node2D
@@ -107,15 +107,14 @@ func _ensure_arena_layers() -> void:
 	add_to_group("combat_arena")
 	y_sort_enabled = false
 	_ground_layer = _ensure_layer("GroundLayer", false)
-	_shadows_layer = _ensure_layer("ShadowsLayer", false)
+	_drop_legacy_shadows_layer()
 	_hex_overlay = _ensure_layer("HexOverlay", false)
 	_entities = _ensure_layer("EntitiesYSort", true)
 	_fx_layer = _ensure_layer("FXLayer", false)
 	move_child(_ground_layer, 0)
-	move_child(_shadows_layer, 1)
-	move_child(_hex_overlay, 2)
-	move_child(_entities, 3)
-	move_child(_fx_layer, 4)
+	move_child(_hex_overlay, 1)
+	move_child(_entities, 2)
+	move_child(_fx_layer, 3)
 	var units_node := get_node_or_null("Units") as Node2D
 	if units_node == null:
 		units_node = get_node_or_null("EntitiesYSort/Units") as Node2D
@@ -209,10 +208,6 @@ func sync_void_mask(view: Rect2) -> void:
 		Vector2(ground.end.x, mid_top),
 		Vector2(maxf(0.0, view_right - ground.end.x), mid_h)
 	))
-
-
-func shadows_layer() -> Node2D:
-	return _shadows_layer
 
 
 func fx_layer() -> Node2D:
@@ -458,7 +453,6 @@ func set_obstacle_clear(on: bool) -> void:
 		for child in _props_root.get_children():
 			if child.has_meta("zz_prop"):
 				child.visible = not on
-				_set_cover_shadow_visible(child, not on)
 	_rebuild_overlay()
 
 
@@ -698,40 +692,42 @@ func _update_path_label() -> void:
 	_path_label.visible = true
 
 
-func _clear_cover_shadows() -> void:
-	if _shadows_layer == null:
+func _drop_legacy_shadows_layer() -> void:
+	var legacy := get_node_or_null("ShadowsLayer")
+	if legacy != null:
+		legacy.queue_free()
+
+
+func _attach_cover_drop_shadow(parent: Node2D) -> void:
+	if parent == null:
 		return
-	var to_free: Array = []
-	for child in _shadows_layer.get_children():
-		if child.has_meta("zz_cover_shadow"):
-			to_free.append(child)
-	for old in to_free:
-		_shadows_layer.remove_child(old)
-		old.free()
-
-
-func _set_cover_shadow_visible(prop: Node, on: bool) -> void:
-	if prop == null or not prop.has_meta("zz_cover_shadow_ref"):
+	var src := parent.get_node_or_null("CoverSprite") as Sprite2D
+	if src == null:
 		return
-	var sh: Variant = prop.get_meta("zz_cover_shadow_ref")
-	if sh is Sprite2D and is_instance_valid(sh):
-		(sh as Sprite2D).visible = on
+	var shadow := parent.get_node_or_null("DropShadow") as Sprite2D
+	if shadow == null:
+		shadow = ZZShadowSync.make_drop_shadow()
+		parent.add_child(shadow)
+		parent.move_child(shadow, 0)
+	ZZShadowSync.sync_cast(shadow, src)
 
 
-func _bind_cover_shadow(prop: Node2D, world_pos: Vector2, size: Vector2) -> void:
-	if prop == null or _shadows_layer == null:
-		return
-	var sh := ZZShadowSync.attach_cover(_shadows_layer, world_pos, size)
-	prop.set_meta("zz_cover_shadow_ref", sh)
-	if sh != null:
-		sh.visible = prop.visible
+func _prop_concrete_barrier(prop: Node2D) -> ConcreteBarrier:
+	if prop == null:
+		return null
+	var pivot := prop.get_node_or_null("CoverPivot")
+	if pivot == null:
+		return null
+	for child in pivot.get_children():
+		if child is ConcreteBarrier:
+			return child as ConcreteBarrier
+	return null
 
 
 func _rebuild_walls() -> void:
 	var parent := _props_parent()
 	if parent == null:
 		return
-	_clear_cover_shadows()
 	var to_free: Array = []
 	for child in parent.get_children():
 		if child.has_meta("zz_prop"):
@@ -759,7 +755,7 @@ func _rebuild_walls() -> void:
 		node.visible = not _obstacle_clear_on
 		node.set_meta("zz_prop", true)
 		parent.add_child(node)
-		_bind_cover_shadow(node, node.position, Vector2(56.0, 22.0))
+		_attach_cover_drop_shadow(node)
 	for kind in prop_cells.keys():
 		var k := str(kind)
 		var want := _prop_kind_footprint(k)
@@ -775,13 +771,14 @@ func _rebuild_walls() -> void:
 					prop.visible = not _obstacle_clear_on
 					prop.set_meta("zz_prop", true)
 					parent.add_child(prop)
-					var sh_size := Vector2(88.0, 28.0) if k == "car" else Vector2(64.0, 24.0)
-					var base := Vector2.ZERO
-					if prop.has_meta("zz_cover_base"):
-						base = prop.get_meta("zz_cover_base")
+					var barrier := _prop_concrete_barrier(prop)
+					if barrier != null:
+						barrier.prepare_for_battle()
+						if barrier.has_meta("zz_fit_len"):
+							barrier.apply_fit_length(float(barrier.get_meta("zz_fit_len")))
 					else:
-						base = prop.position
-					_bind_cover_shadow(prop, base, sh_size)
+						var pivot := prop.get_node_or_null("CoverPivot") as Node2D
+						_attach_cover_drop_shadow(pivot if pivot != null else prop)
 			for raw in cluster:
 				var cell: Vector2i = raw
 				if covered.has(ZZLos.wall_key(cell.x, cell.y)):
@@ -1019,6 +1016,21 @@ func _spawn_prop_cluster(kind: String, cluster: Array) -> Node2D:
 	## Y-sort by the south edge; visual/shadow pivot stays at footprint base center.
 	root.position = Vector2(mid.x, max_y)
 	root.set_meta("zz_cover_base", mid)
+	var pivot := Node2D.new()
+	pivot.name = "CoverPivot"
+	pivot.position = Vector2(0.0, mid.y - max_y)
+	root.add_child(pivot)
+	if kind == "block" or kind == "block_wall":
+		var barrier := CONCRETE_BARRIER_SCENE.instantiate() as ConcreteBarrier
+		if barrier != null:
+			barrier.set_facing(_barrier_facing_from_dir(dir))
+			barrier.show_footprint = false
+			pivot.add_child(barrier)
+			var cell_a: Vector2i = cluster[0]
+			var cell_b: Vector2i = cluster[mini(1, cluster.size() - 1)]
+			var world_len := grid_to_world(cell_a.x, cell_a.y).distance_to(grid_to_world(cell_b.x, cell_b.y)) + HEX_TILE_W * 0.85
+			barrier.set_meta("zz_fit_len", world_len)
+			return root
 	var low := kind == "half"
 	var tex_path := COVER_LOW_TEX_PATH if low else COVER_HIGH_TEX_PATH
 	var fit_h := 50.0 if low else 110.0
@@ -1027,12 +1039,22 @@ func _spawn_prop_cluster(kind: String, cluster: Array) -> Node2D:
 		sprite_fit = Vector2(maxf(len_span, HEX_TILE_W), maxf(110.0, wid_span + 36.0))
 	## Sprite is authored with base at canvas bottom; offset so base sits on `mid`
 	## while the node Y used for sort remains the south edge.
-	var pivot := Node2D.new()
-	pivot.name = "CoverPivot"
-	pivot.position = Vector2(0.0, mid.y - max_y)
-	root.add_child(pivot)
 	_add_cover_sprite(pivot, tex_path, sprite_fit)
 	return root
+
+
+func _barrier_facing_from_dir(dir: Vector2) -> ConcreteBarrier.Facing:
+	var ax := absf(dir.x)
+	var ay := absf(dir.y)
+	## After 2:1 squash a hex diagonal is |dy|/|dx| = 1/3. Keep that off the flat sprite.
+	if ay <= ax * 0.18:
+		return ConcreteBarrier.Facing.HORIZONTAL
+	if ax <= ay * 0.35:
+		## North-south has no separate sprite yet; keep the previous diagonal fallback.
+		return ConcreteBarrier.Facing.DIAG_NW_SE
+	if dir.x * dir.y < 0.0:
+		return ConcreteBarrier.Facing.DIAG_SW_NE
+	return ConcreteBarrier.Facing.DIAG_NW_SE
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -5,17 +5,16 @@
 Порядок снизу вверх:
 
 1. `GroundLayer` — `bg.jpg` и тайлы `hex_80x40`
-2. `ShadowsLayer` — контактные овалы юнитов и тени укрытий (строго ниже HexOverlay)
-3. `HexOverlay` — hover / path / range / unit outlines
-4. `EntitiesYSort` (`y_sort_enabled`) — юниты и стоячие укрытия как прямые дети (узлы `Units` / `Props` сохранены)
-5. `FXLayer` — трассеры, wall burst, всплывающий урон, лейбл ОД пути
+2. `HexOverlay` — hover / path / range / unit outlines
+3. `EntitiesYSort` (`y_sort_enabled`) — юниты, укрытия и их `DropShadow`
+4. `FXLayer` — трассеры, wall burst, всплывающий урон, лейбл ОД пути, ники юнитов (маркер `HeadMarker`)
 
 У `World` и `Grid` y-sort выключен, иначе слои сортировались бы по Y.
 
 ## Пивоты
 
-- Юнит: origin в центре ступней. Спрайт висит вверх. Тень читает `unit.global_position`, не Hip — bob/присед/выстрел овал не поднимают.
-- Укрытие: визуал и тень на центре основания footprint. Y-sort узла пропа остаётся по южному краю кластера, чтобы юнит перед укрытием рисовался позже.
+- Юнит: origin в центре ступней. Спрайт висит вверх. `DropShadow` — ребёнок юнита в `(0, 0)` между стоп, `show_behind_parent`. Ник сидит на `HeadMarker` с фиксированным отступом и в бою рисуется на `FXLayer`.
+- Укрытие: визуал и `DropShadow` на центре основания footprint. Тень — ребёнок пропа, `show_behind_parent`, тот же цвет/наклон что у юнита. Y-sort узла пропа остаётся по южному краю кластера, чтобы юнит перед укрытием рисовался позже вместе со своей тенью.
 
 ## Snap
 
@@ -23,10 +22,10 @@
 
 ## Ассеты
 
-`client/assets/battle/`: `hex_80x40.png`, `shadow_oval_52x26.png`, `dummy_unit_70x95.png`, `cover_low_80x50.png`, `cover_high_80x110.png`.
+`client/assets/battle/`: `hex_80x40.png`, `dummy_unit_70x95.png`, `cover_low_80x50.png`, `cover_high_80x110.png`.
 
 Юниты в матче рисуют `l1_base`. Dummy — запасной спрайт, если боевой текстуры нет.
 
 `half` → low cover; `block` / `block_wall` / `full` / окно → high; `car` — high, масштаб по footprint.
 
-Сервер не шлёт damaged-kind: тень укрытия прячется вместе с пропом (Space или снятие клетки).
+Сервер не шлёт damaged-kind: `DropShadow` прячется вместе с пропом (Space или снятие клетки). Общая плотность тени: `ZZShadowSync.DROP_SHADOW_COLOR`.

@@ -11,8 +11,8 @@ const YAW_DEG := 45.0 ## 3D equivalent; map stays axis-aligned like Fallout 1/2
 const TILE_ASPECT := 2.0 ## tile width / tile height
 ## Geometric flat-top hex height / width = √3 / 2. Squash Y so bbox is 2:1.
 const DIMETRIC_Y_SCALE := 1.0 / sqrt(3.0)
-const ZOOM_DEFAULT := 1.15
-const ZOOM_OVERVIEW := 0.7
+const ZOOM_DEFAULT := 1.0
+const ZOOM_OVERVIEW := 0.6
 const ZOOM_START := ZOOM_DEFAULT
 
 

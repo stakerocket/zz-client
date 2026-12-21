@@ -1,0 +1,17 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/battle/concrete_barrier.gd" id="1_barrier"]
+
+[node name="ConcreteBarrier" type="Node2D"]
+script = ExtResource("1_barrier")
+facing = 0
+show_footprint = true
+
+[node name="DropShadow" type="Sprite2D" parent="."]
+show_behind_parent = true
+texture_filter = 2
+centered = true
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture_filter = 2
+centered = true

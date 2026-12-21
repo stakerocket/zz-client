@@ -844,6 +844,8 @@ func _ensure_preview() -> void:
 	_unit.setup("preview", _nick if _nick != "" else "—", Color(0.55, 0.5, 0.42))
 	if _unit.get_node_or_null("UnitUI") != null:
 		_unit.get_node("UnitUI").visible = false
+	if _unit.get_node_or_null("HeadMarker") != null:
+		_unit.get_node("HeadMarker").visible = false
 	_reset_preview_yaw()
 
 

@@ -232,6 +232,9 @@ func _ensure_preview() -> void:
 	var ui := _preview_unit.get_node_or_null("UnitUI")
 	if ui != null:
 		ui.visible = false
+	var head := _preview_unit.get_node_or_null("HeadMarker")
+	if head != null:
+		head.visible = false
 
 
 func _fill(pd: Dictionary) -> void:
@@ -263,6 +266,9 @@ func _fill(pd: Dictionary) -> void:
 		var ui := _preview_unit.get_node_or_null("UnitUI")
 		if ui != null:
 			ui.visible = false
+		var head := _preview_unit.get_node_or_null("HeadMarker")
+		if head != null:
+			head.visible = false
 	_set_slot_icon(_armor_icon, str(eq.get("armor", "")), true)
 	_set_slot_icon(_primary_icon, str(eq.get("primary", "")), false)
 	_set_slot_icon(_secondary_icon, str(eq.get("secondary", "")), false)
