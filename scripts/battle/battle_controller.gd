@@ -31,7 +31,7 @@ signal input_lock_changed(locked: bool)
 signal history_changed(lines: Array)
 signal battle_started
 signal battle_ended(winner_id: String)
-signal room_players_changed(nicks: Array)
+signal room_players_changed(nicks: Array, matches: Array)
 signal chat_received(nick: String, text: String, channel: String)
 signal queue_left
 signal rules_changed
@@ -123,7 +123,7 @@ func setup(ws_client: ZZWSClient, grid_view: ZZGridView, units: Node3D) -> void:
 
 func set_local_nick(nick: String) -> void:
 	local_nick = nick
-	room_players_changed.emit([local_nick])
+	room_players_changed.emit([local_nick], [])
 
 
 func _ensure_ws() -> bool:
@@ -766,7 +766,7 @@ func _on_message(data: Dictionary) -> void:
 			_apply_combat_rules(data.get("rules", {}))
 			ZZLos.apply_item_catalog(data.get("item_catalog", {}))
 			rules_changed.emit()
-			room_players_changed.emit(data.get("players", []))
+			room_players_changed.emit(_as_array(data.get("players", [])), _as_array(data.get("matches", [])))
 			if _join_waiting:
 				_join_ok = true
 				_join_waiting = false
@@ -831,7 +831,6 @@ func _run_resolve(item: Dictionary) -> void:
 	)
 	if sync_only:
 		_apply_state(data.get("state", {}), false, false)
-		_emit_room_nicks_from_state(data.get("state", {}))
 		_playing_events = false
 		## Reach was skipped while _playing_events; restore if still planning.
 		_refresh_reach_preview()
@@ -865,7 +864,6 @@ func _apply_battle_start(data: Dictionary) -> void:
 	_playing_events = false
 	_apply_combat_rules(data.get("rules", {}))
 	_apply_state(data.get("state", {}), true, true)
-	_emit_room_nicks_from_state(data.get("state", {}))
 	_start_deadline()
 	_set_locked(false)
 	battle_started.emit()
@@ -1713,16 +1711,6 @@ func _ensure_unit(pid: String, nick: String, idx: int) -> void:
 	var color: Color = _colors[idx % _colors.size()]
 	uv.setup(pid, nick, color)
 	unit_nodes[pid] = uv
-
-
-func _emit_room_nicks_from_state(state: Variant) -> void:
-	if typeof(state) != TYPE_DICTIONARY:
-		return
-	var nicks: Array = []
-	for p in state.get("players", []):
-		if typeof(p) == TYPE_DICTIONARY:
-			nicks.append(str(p.get("nick", "?")))
-	room_players_changed.emit(nicks)
 
 
 func _start_deadline() -> void:

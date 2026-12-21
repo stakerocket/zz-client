@@ -14,14 +14,11 @@ const CAM_HEIGHT := 28.0
 ## tuned for ~1:1 ground with 4K bg on 1440p. No fit-to-entire-map. Wheel zoom off.
 const ORTHO_SIZE_FIXED := 19.6
 const ORTHO_WHEEL_ZOOM := false
-## Fallback if chat dock rect is not ready yet.
-const CHAT_BOTTOM_FRAC := 0.28
-## Extra gap above the real chat/players strip so the map does not sit under it.
-const CHAT_PAD_PX := 2.0
-## Max black void above the north edge of the map when panning up (viewport-px).
-const TOP_VOID_MAX_PX := 50.0
-## Max black void past left/right map edge when map is wider than the screen (viewport-px).
-const SIDE_VOID_MAX_PX := 100.0
+const RMB_DRAG_PX := 6.0
+## Ground-edge slack, same default as the 2D battle camera.
+var edge_padding := 0.0
+## Screen px the view may rise past the north ground edge so crowns stay visible.
+@export var padding_top: float = 110.0
 
 ## Battle-only ortho camera. Lobby/login must NEVER make this current.
 @onready var battle_camera: Camera3D = $Camera3D
@@ -35,6 +32,9 @@ const SIDE_VOID_MAX_PX := 100.0
 var _panning := false
 var _pan_last_screen := Vector2.ZERO
 var _focus := Vector3.ZERO
+var _rmb_armed := false
+var _rmb_dragged := false
+var _rmb_press_screen := Vector2.ZERO
 ## Battle-only 3D environment (charcoal void). Detached outside battle.
 var _battle_world_env: WorldEnvironment
 var _battle_environment: Environment
@@ -229,7 +229,7 @@ func _setup_battle_camera() -> void:
 
 func _on_continue(nick: String) -> void:
 	battle.set_local_nick(nick)
-	ui.set_room_players([nick])
+	ui.set_room_players([nick], [])
 	var ok: bool = await battle.connect_and_join_lobby(nick)
 	if not ok:
 		ui.show_login(false)
@@ -294,7 +294,6 @@ func _fit_camera_to_map() -> void:
 	var player := grid.grid_to_world(battle.local_pos.x, battle.local_pos.y)
 	_focus = player.lerp(center, 0.28)
 	_focus.y = 0.0
-	_focus += Vector3.RIGHT * minf(grid.map_extents().x * 0.06, 2.5)
 	_clamp_focus()
 	_apply_camera_from_focus()
 
@@ -337,46 +336,11 @@ func _on_enemy_dossier_changed(payload: Dictionary) -> void:
 	ui.show_enemy_dossier(pd as Dictionary, canvas_anchor, canvas_shooter)
 
 
-func _chat_band_top_y() -> float:
-	## Реальный верх полосы чата/игроков (get_global_rect), в coords камеры.
-	var vp := get_viewport().get_visible_rect()
-	var top_ui := INF
-	var found := false
-	if ui != null and ui.chat_dock != null and ui.chat_dock.visible:
-		top_ui = minf(top_ui, ui.chat_dock.get_global_rect().position.y)
-		found = true
-	if not found:
-		return vp.position.y + vp.size.y * (1.0 - CHAT_BOTTOM_FRAC)
-	return _ui_to_viewport(Vector2(0.0, top_ui)).y
-
-
-func _chat_strip_top_y() -> float:
-	## Низ playable: верх чата минус небольшой зазор (карта не под UI).
-	return _chat_band_top_y() - CHAT_PAD_PX
-
-
-func _chat_bottom_frac() -> float:
-	var vp := get_viewport().get_visible_rect()
-	if vp.size.y < 1.0:
-		return CHAT_BOTTOM_FRAC
-	var reserved := (vp.position.y + vp.size.y) - _chat_strip_top_y()
-	# Compact corner chat (~150px) — don't reserve a full HUD strip.
-	return clampf(reserved / vp.size.y, 0.10, 0.28)
-
-
 func _apply_camera_from_focus() -> void:
 	# Fixed Fallout-like angle: place camera along -forward from focus.
 	var basis := Basis.from_euler(Vector3(deg_to_rad(CAM_PITCH_DEG), deg_to_rad(CAM_YAW_DEG), 0.0))
 	var forward := -basis.z.normalized()
-	# Shift look-target toward screen-down so the playable map sits above the chat HUD.
-	var screen_up := basis.y
-	screen_up.y = 0.0
-	var focus_view := _focus
-	var chat_frac := _chat_bottom_frac()
-	if screen_up.length_squared() > 0.0001:
-		screen_up = screen_up.normalized()
-		focus_view -= screen_up * (battle_camera.size * chat_frac)
-	battle_camera.global_position = focus_view - forward * CAM_HEIGHT
+	battle_camera.global_position = _focus - forward * CAM_HEIGHT
 	battle_camera.rotation_degrees = Vector3(CAM_PITCH_DEG, CAM_YAW_DEG, 0.0)
 
 
@@ -403,14 +367,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
+		if mb.button_index == MOUSE_BUTTON_MIDDLE:
 			if mb.pressed:
 				_panning = true
 				_pan_last_screen = mb.position
 				get_viewport().set_input_as_handled()
 			else:
 				_panning = false
+				_clamp_focus()
+				_apply_camera_from_focus()
 				get_viewport().set_input_as_handled()
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_rmb_armed = true
+				_rmb_dragged = false
+				_rmb_press_screen = mb.position
+				_pan_last_screen = mb.position
+			else:
+				_rmb_armed = false
+				_panning = false
+				_clamp_focus()
+				_apply_camera_from_focus()
+			get_viewport().set_input_as_handled()
 			return
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			if ORTHO_WHEEL_ZOOM:
@@ -422,8 +401,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_zoom(1.0 + ZOOM_STEP)
 			get_viewport().set_input_as_handled()
 			return
-	if event is InputEventMouseMotion and _panning:
+	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if _rmb_armed and not _rmb_dragged:
+			if mm.position.distance_to(_rmb_press_screen) >= RMB_DRAG_PX:
+				_rmb_dragged = true
+				_panning = true
+				_pan_last_screen = mm.position
+		if not _panning:
+			return
 		var delta_screen := mm.position - _pan_last_screen
 		_pan_last_screen = mm.position
 		# Drag map with cursor: screen right → world along camera right, screen up → along camera "up" on XZ.
@@ -472,9 +458,9 @@ func _ground_at_screen(screen_pos: Vector2) -> Vector3:
 
 
 func _map_dirt_half_ext() -> Vector3:
-	## Half-size of the visible dirt bed (plane = ext * 2.02).
+	## Half-size of DirtBed (plane = map extents * 2).
 	var e := grid.map_extents()
-	return Vector3(e.x * 1.01, 0.0, e.z * 1.01)
+	return Vector3(e.x, 0.0, e.z)
 
 
 func _map_dirt_south_z() -> float:
@@ -494,17 +480,20 @@ func _map_dirt_east_x() -> float:
 
 
 func _clamp_focus() -> void:
-	## Упоры (зум не меняем):
-	## вертикаль — чат/верх; горизонталь — центр если карта уже экрана, иначе void ≤ SIDE_VOID.
-	## Считаем по земле (лучи); UI→viewport через _ui_to_viewport.
+	## Keep the view on DirtBed. Top may rise by padding_top screen px so crowns stay visible.
+	## If the ground is narrower than the view on an axis, center that axis. Zoom stays put.
+	if grid == null:
+		return
 	_focus.y = 0.0
 	var vp := get_viewport().get_visible_rect()
+	if vp.size.x < 1.0 or vp.size.y < 1.0:
+		return
 	var mid_x := vp.position.x + vp.size.x * 0.5
-	var chat_limit_y := _chat_strip_top_y()
-	var top_limit_y := vp.position.y + TOP_VOID_MAX_PX
-	var mid_y := (vp.position.y + chat_limit_y) * 0.5
-	var left_x := vp.position.x
-	var right_x := vp.position.x + vp.size.x
+	var mid_y := vp.position.y + vp.size.y * 0.5
+	var top_y := vp.position.y + maxf(padding_top, 0.0)
+	var bottom_y := vp.position.y + vp.size.y - edge_padding
+	var left_x := vp.position.x + edge_padding
+	var right_x := vp.position.x + vp.size.x - edge_padding
 	var basis := Basis.from_euler(Vector3(deg_to_rad(CAM_PITCH_DEG), deg_to_rad(CAM_YAW_DEG), 0.0))
 	var screen_up := basis.y
 	screen_up.y = 0.0
@@ -519,38 +508,39 @@ func _clamp_focus() -> void:
 	var map_west_x := _map_dirt_west_x()
 	var map_east_x := _map_dirt_east_x()
 	var map_w := map_east_x - map_west_x
+	var map_d := map_south_z - map_north_z
+	if map_w < 1.0 or map_d < 1.0:
+		return
 	var map_cx := grid.map_center().x
+	var map_cz := grid.map_center().z
 	for _i in 12:
 		_apply_camera_from_focus()
 		var dx := 0.0
 		var dz := 0.0
-		# --- вертикаль ---
-		var z_chat := _ground_at_screen(Vector2(mid_x, chat_limit_y)).z
-		var excess_south := z_chat - map_south_z
-		if excess_south > 0.02:
-			dz += excess_south
-		var z_top := _ground_at_screen(Vector2(mid_x, top_limit_y)).z
-		var excess_north := map_north_z - z_top
-		if excess_north > 0.02:
-			dz -= excess_north
-		# --- горизонталь ---
+		var z_top := _ground_at_screen(Vector2(mid_x, top_y)).z
+		var z_bot := _ground_at_screen(Vector2(mid_x, bottom_y)).z
+		var view_d := z_bot - z_top
+		if view_d >= map_d - 0.05:
+			dz = ((z_top + z_bot) * 0.5) - map_cz
+		else:
+			var excess_south := z_bot - map_south_z
+			if excess_south > 0.02:
+				dz += excess_south
+			var excess_north := map_north_z - z_top
+			if excess_north > 0.02:
+				dz -= excess_north
 		var x_view_l := _ground_at_screen(Vector2(left_x, mid_y)).x
 		var x_view_r := _ground_at_screen(Vector2(right_x, mid_y)).x
 		var view_w := absf(x_view_r - x_view_l)
 		if view_w >= map_w - 0.05:
-			# Карта уже экрана — только центр, сдвиг влево/вправо запрещён.
-			var view_cx := (x_view_l + x_view_r) * 0.5
-			dx = map_cx - view_cx
+			dx = map_cx - (x_view_l + x_view_r) * 0.5
 		else:
-			# Карта шире — void у каждого края ≤ SIDE_VOID_MAX_PX.
-			var x_lim_l := _ground_at_screen(Vector2(left_x + SIDE_VOID_MAX_PX, mid_y)).x
-			var excess_west := map_west_x - x_lim_l
+			var excess_west := map_west_x - x_view_l
 			if excess_west > 0.02:
-				dx += excess_west # карта уехала вправо → взгляд восточнее
-			var x_lim_r := _ground_at_screen(Vector2(right_x - SIDE_VOID_MAX_PX, mid_y)).x
-			var excess_east := x_lim_r - map_east_x
+				dx += excess_west
+			var excess_east := x_view_r - map_east_x
 			if excess_east > 0.02:
-				dx -= excess_east # карта уехала влево → взгляд западнее
+				dx -= excess_east
 		if absf(dx) <= 0.02 and absf(dz) <= 0.02:
 			break
 		_focus += screen_right * dx + screen_up * dz
@@ -651,6 +641,9 @@ func _refresh_consumable_btns() -> void:
 
 
 func _on_battle_ended(winner_id: String) -> void:
+	_panning = false
+	_rmb_armed = false
+	_rmb_dragged = false
 	ui.set_end_enabled(false)
 	ui.set_medkit_enabled(false)
 	ui.set_reload_enabled(false)

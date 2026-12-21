@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b5j2t8ym6b8sj"
-path="res://.godot/imported/side.png-c53fd74e5b123c900c494a58b52b3bfb.ctex"
+uid="uid://cjd2efes15goc"
+path="res://.godot/imported/4.png-345b443901f45cef8c75e8e8f7e2ba1e.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/l1f_leather_armor/side.png"
-dest_files=["res://.godot/imported/side.png-c53fd74e5b123c900c494a58b52b3bfb.ctex"]
+source_file="res://assets/characters/rider/4.png"
+dest_files=["res://.godot/imported/4.png-345b443901f45cef8c75e8e8f7e2ba1e.ctex"]
 
 [params]
 

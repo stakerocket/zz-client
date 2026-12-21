@@ -25,7 +25,7 @@ signal spend_stat_requested(stat: String, delta: int)
 const TAB_LOBBY := 0
 const TAB_BATTLE := 1
 const CHAT_W := 420.0
-## Expanded chat matches CharDock height (scene: offset_top −132, bottom −6 → 126).
+## Expanded chat keeps previous height; CharDock is scaled independently.
 const CHAT_H := 126.0
 const CHAT_COLLAPSED_H := 36.0
 const SOCIAL_EDGE := 8.0
@@ -36,6 +36,9 @@ const CHAT_FADE_DUR := 0.45
 
 var player_nick: String = ""
 var _in_battle_ui: bool = false
+var _room_nicks: Array = []
+var _room_matches: Array = []
+var _room_sep_tex: Texture2D
 var _chat_history_visible: bool = true
 var _chat_fade_tween: Tween
 var _chat_idle_timer: Timer
@@ -360,7 +363,7 @@ func show_lobby() -> void:
 	refresh_lobby_stats_from_rules()
 	find_btn.text = "Найти бой"
 	set_find_enabled(false)
-	_set_room_players([player_nick])
+	set_room_players([player_nick], [])
 	_apply_social_context(false)
 	chat_edit.grab_focus()
 
@@ -411,8 +414,10 @@ func _on_find_btn_pressed() -> void:
 		find_match_pressed.emit()
 
 
-func set_room_players(nicks: Array) -> void:
-	_set_room_players(nicks)
+func set_room_players(nicks: Array, matches: Array = []) -> void:
+	_room_nicks = nicks.duplicate() if nicks is Array else []
+	_room_matches = matches.duplicate() if matches is Array else []
+	_set_room_players(_room_nicks, _room_matches)
 
 
 func append_chat(nick: String, text: String, channel: String = "lobby") -> void:
@@ -755,11 +760,11 @@ func _quick_icon_for(item_id: String) -> Texture2D:
 		return mock
 	match _item_type_of(item_id):
 		"medkit":
-			return ZZHudIcons.medkit(48)
+			return ZZHudIcons.medkit(38)
 		"ammo":
-			return ZZHudIcons.ammo_rifle(48)
+			return ZZHudIcons.ammo_rifle(38)
 		_:
-			return ZZHudIcons.medkit(48)
+			return ZZHudIcons.medkit(38)
 
 
 func _bind_quick_bar() -> void:
@@ -907,7 +912,7 @@ func _style_quick_qty_badge(lbl: Label) -> void:
 	## Match inventory QtyBadge (bottom-right, outline).
 	if lbl == null:
 		return
-	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_font_size_override("font_size", 9)
 	lbl.add_theme_color_override("font_color", Color(0.95, 0.93, 0.88))
 	lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.05, 0.9))
 	lbl.add_theme_constant_override("outline_size", 2)
@@ -957,14 +962,14 @@ func _refresh_turn_timer() -> void:
 
 
 func _apply_hud_icons() -> void:
-	_bullet_tex = ZZHudIcons.bullet(8)
-	stand_btn.icon = ZZHudIcons.posture_stand(32)
-	sit_btn.icon = ZZHudIcons.posture_sit(32)
-	run_btn.icon = ZZHudIcons.posture_run(32)
-	cover_btn.icon = ZZHudIcons.posture_cover(32)
-	undo_btn.icon = ZZHudIcons.undo(22)
+	_bullet_tex = ZZHudIcons.bullet(6)
+	stand_btn.icon = ZZHudIcons.posture_stand(26)
+	sit_btn.icon = ZZHudIcons.posture_sit(26)
+	run_btn.icon = ZZHudIcons.posture_run(26)
+	cover_btn.icon = ZZHudIcons.posture_cover(26)
+	undo_btn.icon = ZZHudIcons.undo(18)
 	if battle_inv_btn != null:
-		battle_inv_btn.icon = ZZHudIcons.inventory(24)
+		battle_inv_btn.icon = ZZHudIcons.inventory(19)
 		battle_inv_btn.expand_icon = true
 	stand_btn.expand_icon = true
 	sit_btn.expand_icon = true
@@ -972,7 +977,7 @@ func _apply_hud_icons() -> void:
 	cover_btn.expand_icon = true
 	undo_btn.expand_icon = true
 	if reload_icon != null:
-		reload_icon.texture = ZZHudIcons.icon_reload(14)
+		reload_icon.texture = ZZHudIcons.icon_reload(11)
 	_apply_weapon_slot_visuals()
 
 
@@ -993,7 +998,7 @@ func _ensure_weapon2_btn() -> void:
 		icon2.texture = null
 	var reload_icon2: TextureRect = _weapon2_btn.get_node_or_null("ReloadRow/ReloadIcon")
 	if reload_icon2 != null:
-		reload_icon2.texture = ZZHudIcons.icon_reload(14)
+		reload_icon2.texture = ZZHudIcons.icon_reload(11)
 	call_deferred("_sync_weapon_card_widths")
 
 
@@ -1050,16 +1055,16 @@ func _sync_weapon_card_widths() -> void:
 	var avail := undo_right - grid_w - sep
 	var w: float
 	if _weapon2_btn != null:
-		w = maxf(110.0, (avail - sep) * 0.5)
+		w = maxf(88.0, (avail - sep) * 0.5)
 	else:
-		w = maxf(110.0, avail)
+		w = maxf(88.0, avail)
 	var cur1 := reload_btn.custom_minimum_size.x
 	var cur2 := _weapon2_btn.custom_minimum_size.x if _weapon2_btn != null else 0.0
 	if absf(cur1 - w) < 0.5 and (_weapon2_btn == null or absf(cur2 - w) < 0.5):
 		return
-	reload_btn.custom_minimum_size = Vector2(w, 64)
+	reload_btn.custom_minimum_size = Vector2(w, 51)
 	if _weapon2_btn != null:
-		_weapon2_btn.custom_minimum_size = Vector2(w, 64)
+		_weapon2_btn.custom_minimum_size = Vector2(w, 51)
 	_apply_weapon_slot_visuals()
 
 
@@ -1124,7 +1129,7 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 	var total := in_mag + reserve
 	var wid := str(w.get("id", ""))
 	## Bottom «ОД:» text pad; reload icon has transparent bleed — pull row left to match.
-	const CARD_PAD_X := 6.0
+	const CARD_PAD_X := 5.0
 	const RELOAD_PAD_X := 2.0
 	if shot_lbl != null:
 		if slot == _active_weapon_idx and _fire_mode_hint == "Очередь":
@@ -1132,47 +1137,47 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 		elif slot == _active_weapon_idx and _fire_mode_hint == "Дуплет":
 			shot_lbl.text = "Ду: %d" % int(w.get("duplet_ap", shoot_ap))
 		elif shoot_ap > 0:
-			shot_lbl.text = "ОД: %d" % shoot_ap
+			shot_lbl.text = "Од: %d" % shoot_ap
 		elif int(w.get("burst_ap", 0)) > 0:
 			shot_lbl.text = "Оч: %d" % int(w.get("burst_ap"))
 		elif int(w.get("duplet_ap", 0)) > 0:
 			shot_lbl.text = "Ду: %d" % int(w.get("duplet_ap"))
 		else:
-			shot_lbl.text = "ОД: —"
-		shot_lbl.add_theme_font_size_override("font_size", 9)
+			shot_lbl.text = "Од: —"
+		shot_lbl.add_theme_font_size_override("font_size", 7)
 		shot_lbl.offset_left = CARD_PAD_X
 	if reload_row != null:
 		reload_row.visible = show_reload
 		if show_reload:
 			reload_row.offset_left = RELOAD_PAD_X
 			reload_row.offset_top = 2.0
-			reload_row.offset_right = RELOAD_PAD_X + 70.0
-			reload_row.offset_bottom = 16.0
+			reload_row.offset_right = RELOAD_PAD_X + 56.0
+			reload_row.offset_bottom = 13.0
 			reload_row.add_theme_constant_override("separation", 1)
 	if reload_lbl != null:
 		reload_lbl.visible = show_reload
 		if show_reload:
 			reload_lbl.text = "%d ОД" % reload_ap
-			reload_lbl.add_theme_font_size_override("font_size", 9)
+			reload_lbl.add_theme_font_size_override("font_size", 7)
 	if reload_ic != null:
 		reload_ic.visible = show_reload
 		if show_reload:
-			reload_ic.texture = ZZHudIcons.icon_reload(14)
+			reload_ic.texture = ZZHudIcons.icon_reload(11)
 	if ammo_row != null:
 		ammo_row.visible = show_mag
 		if show_mag:
 			var card_w := maxf(btn.custom_minimum_size.x, btn.size.x)
-			var half := maxf(52.0, card_w * 0.46)
+			var half := maxf(42.0, card_w * 0.46)
 			ammo_row.offset_left = -half
 			ammo_row.offset_right = half
-			ammo_row.offset_top = 14.0
-			ammo_row.offset_bottom = 26.0
+			ammo_row.offset_top = 11.0
+			ammo_row.offset_bottom = 21.0
 			ammo_row.add_theme_constant_override("separation", 2)
 	if ammo_lbl != null:
 		ammo_lbl.visible = show_mag
 		if show_mag:
 			ammo_lbl.text = "%d/%d" % [in_mag, total]
-			ammo_lbl.add_theme_font_size_override("font_size", 9)
+			ammo_lbl.add_theme_font_size_override("font_size", 7)
 	if icon != null:
 		var mock := ZZInventoryIcons.tex_tight(wid)
 		if mock != null:
@@ -1187,15 +1192,13 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 		tip.tip_item_id = wid
 		tip.tip_qty = 1
 		var loaded := str(w.get("loaded_ammo_id", ""))
-		var dmg := ZZLos.total_weapon_damage(wid, loaded)
-		if w.has("damage_min"):
-			dmg = Vector2i(int(w.get("damage_min", dmg.x)), int(w.get("damage_max", dmg.y)))
-		var extra: Array = [
-			["Урон", "%s–%s" % [ZZItemTooltip.fmt_val(dmg.x), ZZItemTooltip.fmt_val(dmg.y)]],
-		]
-		if melee:
-			extra.append(["Тип", "Ближний бой"])
-		else:
+		## Catalog card already has type, damage, burst/duplet. Extra is live battle state only.
+		var extra: Array = []
+		if not melee:
+			var dmg := ZZLos.total_weapon_damage(wid, loaded)
+			if w.has("damage_min"):
+				dmg = Vector2i(int(w.get("damage_min", dmg.x)), int(w.get("damage_max", dmg.y)))
+			extra.append(["Урон", "%s–%s" % [ZZItemTooltip.fmt_val(dmg.x), ZZItemTooltip.fmt_val(dmg.y)]])
 			extra.append(["Патроны", "%d/%d" % [in_mag, total]])
 			if loaded != "":
 				extra.append(["Заряжено", str(ZZLos.item_def(loaded).get("name", loaded))])
@@ -1204,10 +1207,6 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 				if slot == _active_weapon_idx:
 					reload_hint += " · ПКМ"
 				extra.append(["Перезарядка", reload_hint])
-		if int(w.get("burst_ap", 0)) > 0:
-			extra.append(["Очередь", "%s ОД" % ZZItemTooltip.fmt_val(w.get("burst_ap"))])
-		if int(w.get("duplet_ap", 0)) > 0:
-			extra.append(["Дуплет", "%s ОД" % ZZItemTooltip.fmt_val(w.get("duplet_ap"))])
 		if slot == _active_weapon_idx and not melee and (int(w.get("burst_ap", 0)) > 0 or int(w.get("duplet_ap", 0)) > 0):
 			extra.append(["Режим", _fire_mode_hint])
 			extra.append(["Смена режима", "ЛКМ"])
@@ -1223,11 +1222,11 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 
 func _fit_weapon_icon(icon: TextureRect, card_w: float) -> void:
 	## Keep icon inside the card; sit slightly below center (was too high).
-	var half_w := minf(58.0, maxf(42.0, card_w * 0.40))
+	var half_w := minf(46.0, maxf(34.0, card_w * 0.40))
 	icon.offset_left = -half_w
 	icon.offset_right = half_w
-	icon.offset_top = -16.0
-	icon.offset_bottom = 14.0
+	icon.offset_top = -13.0
+	icon.offset_bottom = 11.0
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 
@@ -1274,10 +1273,10 @@ func _refresh_ammo_bullets_on(col: HBoxContainer, in_mag: int, mag_size: int) ->
 			c.queue_free()
 		return
 	if _bullet_tex == null:
-		_bullet_tex = ZZHudIcons.bullet(8)
+		_bullet_tex = ZZHudIcons.bullet(6)
 	# One tick per chamber — no cap below mag_size (was clipping pistol visually).
 	var need := maxi(1, mag_size)
-	var tick_w := 7.0 if need <= 6 else (5.0 if need <= 10 else 4.0)
+	var tick_w := 6.0 if need <= 6 else (4.0 if need <= 10 else 3.0)
 	col.add_theme_constant_override("separation", 1 if need <= 6 else 0)
 	while col.get_child_count() < need:
 		var tr := TextureRect.new()
@@ -1292,7 +1291,7 @@ func _refresh_ammo_bullets_on(col: HBoxContainer, in_mag: int, mag_size: int) ->
 		last.queue_free()
 	for i in range(col.get_child_count()):
 		var cell: TextureRect = col.get_child(i)
-		cell.custom_minimum_size = Vector2(tick_w, 7)
+		cell.custom_minimum_size = Vector2(tick_w, 6)
 		cell.modulate = Color(1, 1, 1, 1) if i < in_mag else Color(1, 1, 1, 0.22)
 
 
@@ -1314,6 +1313,7 @@ func _apply_social_context(in_battle: bool) -> void:
 	_set_battle_tab_visible(in_battle)
 	chat_tabs.current_tab = TAB_BATTLE if in_battle else TAB_LOBBY
 	_refresh_chat_send_enabled()
+	_set_room_players(_room_nicks, _room_matches)
 
 
 func _set_social_visible(visible: bool) -> void:
@@ -1340,19 +1340,12 @@ func _on_char_dock_resized() -> void:
 
 
 func _char_dock_height() -> float:
-	if char_dock != null:
-		var h := char_dock.get_global_rect().size.y
-		if h < 1.0:
-			h = char_dock.size.y
-		if h < 1.0:
-			h = char_dock.get_combined_minimum_size().y
-		if h > 1.0:
-			return h
+	## Chat keeps the previous expanded height; shrinking CharDock does not shrink chat.
 	return CHAT_H
 
 
 func _apply_chat_dock_height(expanded: bool) -> void:
-	# Expanded height = CharDock (action panel); collapsed keeps a thin strip.
+	# Expanded chat keeps CHAT_H; collapsed keeps a thin strip.
 	var h := _char_dock_height() if expanded else CHAT_COLLAPSED_H
 	var w := CHAT_W if expanded else CHAT_W - 110.0
 	if players_col != null:
@@ -1432,13 +1425,12 @@ func _on_chat_tab_changed(_tab: int) -> void:
 
 func _refresh_chat_send_enabled() -> void:
 	var channel := _active_chat_channel()
-	var can_send := (_in_battle_ui and channel == "battle") or (not _in_battle_ui and channel == "lobby")
+	## Lobby chat stays writable in battle; battle chat only during a match.
+	var can_send := channel == "lobby" or (_in_battle_ui and channel == "battle")
 	chat_send_btn.disabled = not can_send
 	chat_edit.editable = can_send
 	if channel == "battle" and not _in_battle_ui:
 		chat_edit.placeholder_text = "Доступно в бою"
-	elif channel == "lobby" and _in_battle_ui:
-		chat_edit.placeholder_text = "Доступно в лобби"
 	else:
 		chat_edit.placeholder_text = "Сообщение..."
 
@@ -1457,9 +1449,47 @@ func _on_chat_send() -> void:
 	chat_submitted.emit(text, _active_chat_channel())
 
 
-func _set_room_players(nicks: Array) -> void:
+func _set_room_players(nicks: Array, matches: Array = []) -> void:
 	room_list.clear()
+	var in_fight: Dictionary = {}
+	var match_i := 0
+	for raw in matches:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var group: Dictionary = raw
+		var fighters: Array = group.get("players", [])
+		if typeof(fighters) != TYPE_ARRAY or fighters.is_empty():
+			continue
+		if match_i > 0:
+			var gap := room_list.add_item("")
+			room_list.set_item_selectable(gap, false)
+		match_i += 1
+		var head := room_list.add_item("Бой")
+		room_list.set_item_selectable(head, false)
+		room_list.set_item_custom_fg_color(head, Color(0.95, 0.88, 0.72, 0.95))
+		for fn in fighters:
+			var nick := str(fn)
+			in_fight[nick] = true
+			var idx := room_list.add_item("  %s" % nick)
+			room_list.set_item_selectable(idx, false)
+			room_list.set_item_custom_fg_color(idx, Color(0.90, 0.90, 0.88, 0.95))
+	if match_i > 0:
+		var sep := room_list.add_item("", _room_separator_tex())
+		room_list.set_item_selectable(sep, false)
+		room_list.set_fixed_icon_size(Vector2i(102, 1))
 	for n in nicks:
-		var idx := room_list.add_item(str(n))
+		var nick := str(n)
+		if in_fight.has(nick):
+			continue
+		var idx := room_list.add_item(nick)
 		room_list.set_item_selectable(idx, false)
 	room_list.deselect_all()
+
+
+func _room_separator_tex() -> Texture2D:
+	if _room_sep_tex != null:
+		return _room_sep_tex
+	var img := Image.create(102, 1, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.70, 0.70, 0.70, 0.32))
+	_room_sep_tex = ImageTexture.create_from_image(img)
+	return _room_sep_tex

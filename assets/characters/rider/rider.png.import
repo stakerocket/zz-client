@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c1cxmcj8xmy3n"
-path="res://.godot/imported/front.png-e7260540425e3853fc749fa65c03fbbc.ctex"
+uid="uid://bouodgqjjx4si"
+path="res://.godot/imported/rider.png-f1de385ffbc1fb8721c2a087281dd3e8.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/l1f_ballistic_vest/front.png"
-dest_files=["res://.godot/imported/front.png-e7260540425e3853fc749fa65c03fbbc.ctex"]
+source_file="res://assets/characters/rider/rider.png"
+dest_files=["res://.godot/imported/rider.png-f1de385ffbc1fb8721c2a087281dd3e8.ctex"]
 
 [params]
 

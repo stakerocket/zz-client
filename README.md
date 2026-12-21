@@ -20,4 +20,4 @@
 
 Протокол и запуск сервера — [server/README.md](../server/README.md). Архитектура — [server/docs/ARCHITECTURE.md](../server/docs/ARCHITECTURE.md). Характеристики — [server/docs/CHARACTER_STATS.md](../server/docs/CHARACTER_STATS.md).
 
-Координаты 2D UI vs 3D карта (упор камеры к чату) — [docs/CAMERA_UI_COORDS.md](docs/CAMERA_UI_COORDS.md).
+Координаты 2D UI vs 3D карта (сдвиг камеры по земле) — [docs/CAMERA_UI_COORDS.md](docs/CAMERA_UI_COORDS.md).
