@@ -4,20 +4,21 @@ class_name ZZUnitView
 const MOVE_DURATION := 0.34
 ## Run covers hexes 2× faster than walk (same AP timeline feel as 0.5 AP/hex).
 const MOVE_DURATION_RUN := MOVE_DURATION * 0.5
-## World meters: native AABB Y ≈0.98 → MODEL_SCALE 1.837 ≈ 1.80 m tall.
+## World meters: rider.glb AABB Y ≈1.00 → MODEL_SCALE 1.801 ≈ 1.80 m tall.
 const CAPSULE_HEIGHT := 1.80
 const CAPSULE_RADIUS := 0.30
-const MODEL_SCENE := preload("res://assets/units/man.glb")
-const MODEL_SCALE := 1.837
+const MODEL_SCENE := preload("res://assets/units/rider.glb")
+const MODEL_SCALE := 1.801
 const MODEL_YAW_OFFSET := 0.0
-const ANIM_IDLE := "idle"
-const ANIM_WALK := "walk"
-const ANIM_RUN := "run"
-const ANIM_CROUCH_IDLE := "crouching_idle"
-const ANIM_CROUCH_RUN := "crouching_run"
-const ANIM_HIDE := "hiding"
-const ANIM_FIRE := "idle"
-const ANIM_DEATH := "death"
+const ANIM_IDLE := "idle_001"
+const ANIM_WALK := "walk_001"
+const ANIM_RUN := "run_001"
+const ANIM_CROUCH_IDLE := "Низкий присед в укрытии_ руки закр"
+const ANIM_CROUCH_RUN := "Персонаж идёт вперёд в низком прис"
+const ANIM_HIDE := "Низкий присед в укрытии_ руки закр"
+const ANIM_FIRE := "fire_001"
+const ANIM_DEATH := "fall_001"
+const ANIM_DEATH_COMPACT := "defeat_03_001"
 const HP_BAR_W := 0.90
 const HP_BAR_H := 0.107
 const FONT_NICK := 47
@@ -143,23 +144,23 @@ func _spawn_model() -> void:
 		_anim_hide = _resolve_anim(ANIM_HIDE, "hiding")
 		if _anim_hide == "":
 			_anim_hide = _anim_crouch_idle
-		## Fire clip TBD — fall back to idle.
-		_anim_fire = _anim_idle
-		_anim_death_rifle = _resolve_anim_named(ANIM_DEATH)
-		_anim_death_plain = _resolve_anim_named("death")
+		_anim_fire = _resolve_anim(ANIM_FIRE, "fire")
+		if _anim_fire == "":
+			_anim_fire = _anim_idle
+		## Clear front → fall. Obstacle ahead → compact defeat.
+		_anim_death_rifle = _resolve_anim(ANIM_DEATH, "fall")
+		_anim_death_plain = _resolve_anim(ANIM_DEATH_COMPACT, "defeat")
 		# Advance manually so we can kill Hips root-motion after each pose.
 		_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		_anim.active = true
 	if _meshes.is_empty():
-		push_warning("ZZUnitView: man.glb has no meshes, falling back to capsule")
+		push_warning("ZZUnitView: rider.glb has no meshes, falling back to capsule")
 		_spawn_capsule_fallback()
 
 
 func _polish_model_meshes() -> void:
-	## Keep full mesh detail + PBR read (Tripo/Blender look). Auto-LOD on a 5k
-	## character makes it look like ~500 tris at battle ortho distance.
+	## Unit meshes import with LOD generation off, so the helmet keeps its full silhouette.
 	for mi in _meshes:
-		mi.lod_bias = 0.01
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var mesh := mi.mesh
 		if mesh == null:
@@ -174,13 +175,8 @@ func _polish_model_meshes() -> void:
 				bm.metallic_specular = 0.55
 
 
-func _sanitize_anim_key(key: String) -> String:
-	## "crouching _idle" / "crouching  _run" → crouching_idle / crouching_run
-	var s := key.strip_edges()
-	while s.contains("  "):
-		s = s.replace("  ", " ")
-	s = s.replace(" _", "_").replace("_ ", "_").replace(" ", "_")
-	return s
+func _is_death_clip(key_l: String) -> bool:
+	return key_l.contains("death") or key_l.contains("fall") or key_l.contains("defeat")
 
 
 func _prepare_locomotion_anims() -> void:
@@ -194,19 +190,18 @@ func _prepare_locomotion_anims() -> void:
 				continue
 			var dup: Animation = src.duplicate(true)
 			var key_l := String(anim_key).to_lower()
-			# Keep death root motion (fall); strip locomotion drift on the rest.
-			if not key_l.contains("death"):
+			## Keep fall/defeat root motion; strip locomotion drift on the rest.
+			if not _is_death_clip(key_l):
 				_strip_hips_root_motion_tracks(dup)
-			if key_l.contains("death") or key_l.contains("fire"):
+			if _is_death_clip(key_l) or key_l.contains("fire"):
 				dup.loop_mode = Animation.LOOP_NONE
 			else:
 				dup.loop_mode = Animation.LOOP_LINEAR
-			var clean := _sanitize_anim_key(String(anim_key))
+			## Keep imported clip names. rider.glb uses spaces.
 			lib.remove_animation(anim_key)
-			## Avoid clobber if clean name already exists from a prior pass.
-			if lib.has_animation(clean):
-				lib.remove_animation(clean)
-			lib.add_animation(clean, dup)
+			if lib.has_animation(String(anim_key)):
+				lib.remove_animation(String(anim_key))
+			lib.add_animation(String(anim_key), dup)
 
 
 func _strip_hips_root_motion_tracks(anim: Animation) -> void:
@@ -272,7 +267,7 @@ func _lock_hips_in_place() -> void:
 	# Death clip may intentionally move the root; don't fight it.
 	if is_dying or is_dead:
 		return
-	if _anim != null and String(_anim.current_animation).to_lower().contains("death"):
+	if _anim != null and _is_death_clip(String(_anim.current_animation).to_lower()):
 		return
 	var p := _skeleton.get_bone_pose_position(_hips_bone)
 	_skeleton.set_bone_pose_position(

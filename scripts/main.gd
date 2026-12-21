@@ -1,8 +1,8 @@
 ﻿extends Node
 
 ## Zoom bounds (both pinned to ORTHO_SIZE_FIXED while wheel zoom is off).
-var _ortho_size_min := 19.6
-var _ortho_size_max := 19.6
+var _ortho_size_min := 17.0
+var _ortho_size_max := 17.0
 const ZOOM_STEP := 0.08
 const PAN_KEY_SPEED := 18.0 # world units / sec
 ## Classic 2:1 isometric: arctan(0.5) ≈ 26.565° (alt. geometric iso −30°).
@@ -12,7 +12,7 @@ const CAM_YAW_DEG := 0.0
 const CAM_HEIGHT := 28.0
 ## Fixed ortho height ≈ old 42×36 “full map” zoom — unit size stays put; grid 72×62
 ## tuned for ~1:1 ground with 4K bg on 1440p. No fit-to-entire-map. Wheel zoom off.
-const ORTHO_SIZE_FIXED := 19.6
+const ORTHO_SIZE_FIXED := 17.0
 const ORTHO_WHEEL_ZOOM := false
 const RMB_DRAG_PX := 6.0
 ## Ground-edge slack, same default as the 2D battle camera.
