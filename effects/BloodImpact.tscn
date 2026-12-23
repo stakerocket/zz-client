@@ -1,0 +1,41 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://effects/BloodImpact.gd" id="1_blood"]
+
+[sub_resource type="StandardMaterial3D" id="BloodMat"]
+shading_mode = 0
+albedo_color = Color(0.38, 0.02, 0.02, 1)
+
+[sub_resource type="BoxMesh" id="BloodMesh"]
+material = SubResource("BloodMat")
+size = Vector3(0.03, 0.03, 0.08)
+
+[sub_resource type="Curve" id="BloodScaleCurve"]
+_data = [Vector2(0, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.05), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="BloodScaleCurveTex"]
+curve = SubResource("BloodScaleCurve")
+
+[sub_resource type="ParticleProcessMaterial" id="BloodProcess"]
+direction = Vector3(0, 0, -1)
+spread = 60.0
+initial_velocity_min = 2.5
+initial_velocity_max = 5.5
+gravity = Vector3(0, -12, 0)
+scale_min = 0.45
+scale_max = 1.25
+scale_curve = SubResource("BloodScaleCurveTex")
+
+[node name="BloodImpact" type="Node3D"]
+script = ExtResource("1_blood")
+
+[node name="GPUParticles3D" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 0.40
+one_shot = true
+explosiveness = 1.0
+process_material = SubResource("BloodProcess")
+draw_pass_1 = SubResource("BloodMesh")

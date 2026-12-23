@@ -2,7 +2,7 @@ extends SceneTree
 
 ## CLI:
 ## godot --path client --script res://tools/diagnose_unit_mesh.gd
-## Optional: ZZ_UNIT_MESH=res://assets/units/rider.glb
+## Optional: ZZ_UNIT_MESH=res://assets/units/rider/rider.glb
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -11,7 +11,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var path := OS.get_environment("ZZ_UNIT_MESH")
 	if path == "":
-		path = "res://assets/units/rider.glb"
+		path = "res://assets/units/rider/rider.glb"
 	var packed: PackedScene = load(path)
 	if packed == null:
 		push_error("Cannot load " + path)

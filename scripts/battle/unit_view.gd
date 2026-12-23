@@ -1,24 +1,66 @@
 extends Node3D
 class_name ZZUnitView
 
-const MOVE_DURATION := 0.34
-## Run covers hexes 2× faster than walk (same AP timeline feel as 0.5 AP/hex).
-const MOVE_DURATION_RUN := MOVE_DURATION * 0.5
-## World meters: rider.glb AABB Y ≈1.00 → MODEL_SCALE 1.801 ≈ 1.80 m tall.
+## Neighbor hex step is √3 × 0.5 ≈ 0.866 m. 0.58 s/hex ≈ 1.49 m/s, matched to the planted walk step.
+const MOVE_DURATION := 0.58
+## Run travel is independent of walk. 0.17 s/hex ≈ 5.1 m/s.
+const MOVE_DURATION_RUN := 0.17
+## World meters: rider/rider.glb AABB Y ≈1.00 → MODEL_SCALE 1.801 ≈ 1.80 m tall.
 const CAPSULE_HEIGHT := 1.80
 const CAPSULE_RADIUS := 0.30
-const MODEL_SCENE := preload("res://assets/units/rider.glb")
+const MODEL_SCENE := preload("res://assets/units/rider/rider.glb")
+const WEAPON_SCENES := {
+	"glock17": preload("res://assets/weapons/glock.glb"),
+	"revolver_38": preload("res://assets/weapons/revolver_38.glb"),
+	"uzi": preload("res://assets/weapons/uzi.glb"),
+	"ak47": preload("res://assets/weapons/ak47.glb"),
+	"saiga12": preload("res://assets/weapons/saiga12.glb"),
+	"sawed_off": preload("res://assets/weapons/sawed_off.glb"),
+}
+## Pistol fits: world scale and grip point in model space. Muzzle is -X, up is +Y.
+const PISTOL_FIT := {
+	"glock17": {"scale": 0.26, "grip": Vector3(0.34, 0.28, 0.0), "ahead": 0.08, "drop": 0.045},
+	"revolver_38": {"scale": 0.28, "grip": Vector3(0.34, 0.17, 0.0), "ahead": 0.08, "drop": 0.045},
+	"uzi": {"scale": 0.44, "grip": Vector3(0.09, 0.36, 0.0), "ahead": 0.08, "drop": 0.045},
+}
+## Two-hand fits: right palm on the grip, left palm on the handguard or forend.
+const RIFLE_FIT := {
+	"ak47": {"grip": Vector3(0.194, 0.119, -0.008), "guard": Vector3(-0.188, 0.246, -0.008)},
+	"saiga12": {"grip": Vector3(0.24, 0.055, 0.0), "guard": Vector3(-0.22, 0.155, 0.0)},
+	"sawed_off": {"grip": Vector3(0.36, 0.08, 0.0), "guard": Vector3(-0.16, 0.20, 0.0)},
+}
+const RIFLE_SCALE_MIN := 0.42
+const RIFLE_SCALE_MAX := 1.15
 const MODEL_SCALE := 1.801
 const MODEL_YAW_OFFSET := 0.0
-const ANIM_IDLE := "idle_001"
-const ANIM_WALK := "walk_001"
-const ANIM_RUN := "run_001"
-const ANIM_CROUCH_IDLE := "Низкий присед в укрытии_ руки закр"
-const ANIM_CROUCH_RUN := "Персонаж идёт вперёд в низком прис"
-const ANIM_HIDE := "Низкий присед в укрытии_ руки закр"
+const ANIM_IDLE := "idle"
+const ANIM_PISTOL_IDLE := "pistol_idle"
+const ANIM_RIFLE_IDLE := "rifle_idle"
+const ANIM_PISTOL_CROUCH_IDLE := "pistol_crouch_idle"
+const ANIM_RIFLE_CROUCH_IDLE := "rifle_crouch_idle"
+const ANIM_RIFLE_FIRE := "rifle_fire"
+const ANIM_RIFLE_RELOAD := "rifle_reload"
+const ANIM_WALK := "walk"
+const ANIM_RUN := "run"
+## Mixamo walk planted step is slightly faster than hex travel. Slow the clip to match.
+const WALK_ANIM_SPEED := 0.93
+const ANIM_BLEND := 0.15
+const ANIM_CROUCH_IDLE := "crouch_idle"
+const ANIM_CROUCH_RUN := "crouch_walk"
+## Crouched walk planted step is slower than hex travel. Speed the clip up to match.
+const CROUCH_WALK_ANIM_SPEED := 1.16
+const ANIM_HIDE := "cover"
 const ANIM_FIRE := "fire_001"
-const ANIM_DEATH := "fall_001"
-const ANIM_DEATH_COMPACT := "defeat_03_001"
+const ANIM_DEATH := "death"
+const ANIM_DEATH_2 := "death2"
+const ANIM_DEATH_3 := "death3"
+## Farthest corpse point, model space at yaw 0. Reach is world meters after MODEL_SCALE.
+const DEATH_FALL_LOCAL := Vector3(0.98455, 0.0, 0.17513)
+const DEATH_FALL_REACH := 2.35
+const DEATH2_FALL_LOCAL := Vector3(-0.13659, 0.0, 0.99063)
+const DEATH2_FALL_REACH := 1.18
+const DEATH3_FALL_LOCAL := Vector3(-0.11365, 0.0, -0.99352)
+const DEATH3_FALL_REACH := 1.32
 const HP_BAR_W := 0.90
 const HP_BAR_H := 0.107
 const FONT_NICK := 47
@@ -34,8 +76,6 @@ var color: Color = Color(0.3, 0.65, 0.95)
 var is_dead: bool = false
 var is_dying: bool = false
 var is_moving: bool = false
-## Run hexes are 2× faster — footstep SFX every other hex keeps walk cadence.
-var _run_foot_hex: int = 0
 
 var _model_root: Node3D
 var _model: Node3D
@@ -44,15 +84,34 @@ var _skeleton: Skeleton3D
 var _hips_bone: int = -1
 var _hips_rest_xz: Vector2 = Vector2.ZERO
 var _meshes: Array[MeshInstance3D] = []
+var held_weapon: String = ""
+var _weapon_stance: String = ""
+var _weapon_attach: BoneAttachment3D
+var _weapon_nodes: Dictionary = {}
 var _anim_idle: String = ""
+var _anim_pistol_idle: String = ""
+var _anim_rifle_idle: String = ""
+var _anim_pistol_crouch_idle: String = ""
+var _anim_rifle_crouch_idle: String = ""
+var _anim_rifle_fire: String = ""
+var _anim_rifle_reload: String = ""
 var _anim_walk: String = ""
 var _anim_run: String = ""
+var _upper_bones: Array[int] = []
+var _pistol_upper: Dictionary = {}
+var _rifle_upper: Dictionary = {}
+var _pistol_crouch_upper: Dictionary = {}
+var _rifle_crouch_upper: Dictionary = {}
 var _anim_crouch_idle: String = ""
 var _anim_crouch_run: String = ""
 var _anim_hide: String = ""
 var _anim_fire: String = ""
 var _anim_death_rifle: String = ""
 var _anim_death_plain: String = ""
+var _death_clips: Array[String] = []
+var _death_clip: String = ""
+var _death_fall_local: Vector3 = DEATH_FALL_LOCAL
+var _death_fall_reach: float = DEATH_FALL_REACH
 var _ui_root: Node3D
 var _label: Label3D
 var _aim_label: Label3D
@@ -125,36 +184,63 @@ func _spawn_model() -> void:
 	_anim = _find_anim_player(_model)
 	_skeleton = _find_skeleton(_model)
 	_cache_hips_bone()
+	_ensure_weapon_attach()
 	if _anim != null:
 		## Sanitize "crouching _idle" → crouching_idle, then bind clips.
 		_prepare_locomotion_anims()
 		_anim_idle = _resolve_anim(ANIM_IDLE, "idle")
+		_anim_pistol_idle = _resolve_anim_named(ANIM_PISTOL_IDLE)
+		_anim_rifle_idle = _resolve_anim_named(ANIM_RIFLE_IDLE)
+		_anim_pistol_crouch_idle = _resolve_anim_named(ANIM_PISTOL_CROUCH_IDLE)
+		_anim_rifle_crouch_idle = _resolve_anim_named(ANIM_RIFLE_CROUCH_IDLE)
+		_anim_rifle_fire = _resolve_anim_named(ANIM_RIFLE_FIRE)
+		_anim_rifle_reload = _resolve_anim_named(ANIM_RIFLE_RELOAD)
 		_anim_walk = _resolve_anim(ANIM_WALK, "walk")
 		if _anim_walk == "":
 			_anim_walk = _anim_idle
 		_anim_run = _resolve_anim(ANIM_RUN, "run")
 		if _anim_run == "":
 			_anim_run = _anim_walk
-		_anim_crouch_idle = _resolve_anim(ANIM_CROUCH_IDLE, "crouching_idle")
+		_anim_crouch_idle = _resolve_anim(ANIM_CROUCH_IDLE, "crouch_idle")
+		if _anim_crouch_idle == "":
+			_anim_crouch_idle = _resolve_anim("", "crouching_idle")
 		if _anim_crouch_idle == "":
 			_anim_crouch_idle = _anim_idle
-		_anim_crouch_run = _resolve_anim(ANIM_CROUCH_RUN, "crouching_run")
+		_anim_crouch_run = _resolve_anim(ANIM_CROUCH_RUN, "crouch_walk")
+		if _anim_crouch_run == "":
+			_anim_crouch_run = _resolve_anim("", "crouching_run")
 		if _anim_crouch_run == "":
 			_anim_crouch_run = _anim_crouch_idle
-		_anim_hide = _resolve_anim(ANIM_HIDE, "hiding")
+		_anim_hide = _resolve_anim(ANIM_HIDE, "cover")
 		if _anim_hide == "":
-			_anim_hide = _anim_crouch_idle
+			_anim_hide = _resolve_anim("", "hiding")
+		if _anim_hide == "":
+			_anim_hide = _anim_idle
 		_anim_fire = _resolve_anim(ANIM_FIRE, "fire")
 		if _anim_fire == "":
 			_anim_fire = _anim_idle
-		## Clear front → fall. Obstacle ahead → compact defeat.
-		_anim_death_rifle = _resolve_anim(ANIM_DEATH, "fall")
-		_anim_death_plain = _resolve_anim(ANIM_DEATH_COMPACT, "defeat")
-		# Advance manually so we can kill Hips root-motion after each pose.
+		_death_clips.clear()
+		_anim_death_rifle = _resolve_anim(ANIM_DEATH, "")
+		if _anim_death_rifle == "":
+			_anim_death_rifle = _resolve_anim("", "fall")
+		if _anim_death_rifle != "":
+			_death_clips.append(_anim_death_rifle)
+		var death2 := _resolve_anim(ANIM_DEATH_2, "")
+		if death2 != "" and not _death_clips.has(death2):
+			_death_clips.append(death2)
+		var death3 := _resolve_anim(ANIM_DEATH_3, "")
+		if death3 != "" and not _death_clips.has(death3):
+			_death_clips.append(death3)
+		_anim_death_plain = _anim_death_rifle
+		if _anim_death_plain == "" and not _death_clips.is_empty():
+			_anim_death_plain = _death_clips[0]
+		# Advance manually so walk/run can pin Hips after each pose.
 		_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		_anim.playback_default_blend_time = ANIM_BLEND
 		_anim.active = true
+		_cache_weapon_upper_poses()
 	if _meshes.is_empty():
-		push_warning("ZZUnitView: rider.glb has no meshes, falling back to capsule")
+		push_warning("ZZUnitView: rider/rider.glb has no meshes, falling back to capsule")
 		_spawn_capsule_fallback()
 
 
@@ -179,6 +265,11 @@ func _is_death_clip(key_l: String) -> bool:
 	return key_l.contains("death") or key_l.contains("fall") or key_l.contains("defeat")
 
 
+func _keeps_hip_sway(key_l: String) -> bool:
+	## Idle sway is hip translation; freezing XZ plants the mesh and skates the feet.
+	return _is_death_clip(key_l) or key_l.contains("idle")
+
+
 func _prepare_locomotion_anims() -> void:
 	for lib_name in _anim.get_animation_library_list():
 		var lib: AnimationLibrary = _anim.get_animation_library(lib_name)
@@ -190,8 +281,8 @@ func _prepare_locomotion_anims() -> void:
 				continue
 			var dup: Animation = src.duplicate(true)
 			var key_l := String(anim_key).to_lower()
-			## Keep fall/defeat root motion; strip locomotion drift on the rest.
-			if not _is_death_clip(key_l):
+			## Keep idle sway and fall/defeat root motion; strip walk/run drift.
+			if not _keeps_hip_sway(key_l):
 				_strip_hips_root_motion_tracks(dup)
 			if _is_death_clip(key_l) or key_l.contains("fire"):
 				dup.loop_mode = Animation.LOOP_NONE
@@ -267,7 +358,7 @@ func _lock_hips_in_place() -> void:
 	# Death clip may intentionally move the root; don't fight it.
 	if is_dying or is_dead:
 		return
-	if _anim != null and _is_death_clip(String(_anim.current_animation).to_lower()):
+	if _anim != null and _keeps_hip_sway(String(_anim.current_animation).to_lower()):
 		return
 	var p := _skeleton.get_bone_pose_position(_hips_bone)
 	_skeleton.set_bone_pose_position(
@@ -344,14 +435,308 @@ func _is_playing_anim(anim_name: String) -> bool:
 	return cur == anim_name or cur.ends_with("/" + anim_name) or cur.get_file() == anim_name
 
 
+func _stance_for_weapon(weapon_id: String) -> String:
+	match weapon_id:
+		"revolver_38", "glock17", "uzi":
+			return "pistol"
+		"sawed_off", "saiga12", "ak47":
+			return "rifle"
+		_:
+			return ""
+
+
+func _weapon_idle_clip() -> String:
+	if _weapon_stance == "pistol" and _anim_pistol_idle != "":
+		return _anim_pistol_idle
+	if _weapon_stance == "rifle" and _anim_rifle_idle != "":
+		return _anim_rifle_idle
+	return _anim_idle
+
+
+func _weapon_crouch_idle_clip() -> String:
+	if _weapon_stance == "pistol" and _anim_pistol_crouch_idle != "":
+		return _anim_pistol_crouch_idle
+	if _weapon_stance == "rifle" and _anim_rifle_crouch_idle != "":
+		return _anim_rifle_crouch_idle
+	return _anim_crouch_idle
+
+
 func _idle_clip_for_posture() -> String:
 	match posture:
 		"sit":
-			return _anim_crouch_idle
+			return _weapon_crouch_idle_clip()
 		"cover":
 			return _anim_hide
 		_:
-			return _anim_idle
+			return _weapon_idle_clip()
+
+
+func set_held_weapon(weapon_id: String) -> void:
+	var stance := _stance_for_weapon(weapon_id)
+	if held_weapon == weapon_id and _weapon_stance == stance:
+		return
+	held_weapon = weapon_id
+	_weapon_stance = stance
+	_update_held_weapon_visual()
+	if is_dead or is_dying or is_moving:
+		return
+	_play_idle()
+
+
+func _weapon_skin() -> String:
+	if WEAPON_SCENES.has(held_weapon):
+		return held_weapon
+	return ""
+
+
+func _ensure_weapon_attach() -> void:
+	if _skeleton == null or _weapon_attach != null:
+		return
+	var hand := "mixamorig_RightHand"
+	if _skeleton.find_bone(hand) < 0:
+		hand = "mixamorig:RightHand"
+	if _skeleton.find_bone(hand) < 0:
+		return
+	_weapon_attach = BoneAttachment3D.new()
+	_weapon_attach.name = "WeaponAttach"
+	_weapon_attach.bone_name = hand
+	_skeleton.add_child(_weapon_attach)
+	for weapon_id in WEAPON_SCENES.keys():
+		var node: Node3D = (WEAPON_SCENES[weapon_id] as PackedScene).instantiate() as Node3D
+		_weapon_attach.add_child(node)
+		_prepare_weapon_mesh(node)
+		node.visible = false
+		_weapon_nodes[weapon_id] = node
+
+
+func _prepare_weapon_mesh(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for child in node.get_children():
+		_prepare_weapon_mesh(child)
+
+
+func _update_held_weapon_visual() -> void:
+	if _weapon_nodes.is_empty():
+		return
+	var skin := ""
+	if not is_dead and not is_dying:
+		skin = _weapon_skin()
+	for weapon_id in _weapon_nodes.keys():
+		var node: Node3D = _weapon_nodes[weapon_id]
+		node.visible = weapon_id == skin
+	if skin == "":
+		return
+	var gun: Node3D = _weapon_nodes[skin]
+	if PISTOL_FIT.has(skin):
+		var fit: Dictionary = PISTOL_FIT[skin]
+		_fit_held_weapon(gun, float(fit["scale"]), fit["grip"], float(fit["ahead"]), float(fit["drop"]))
+	elif RIFLE_FIT.has(skin):
+		_fit_rifle_to_hands(gun, RIFLE_FIT[skin])
+
+
+func _fit_held_weapon(gun: Node3D, world_scale: float, grip_local: Vector3, palm_ahead: float, drop: float) -> void:
+	if _skeleton == null or gun == null:
+		return
+	_skeleton.force_update_all_bone_transforms()
+	var hand_i := _skeleton.find_bone(_weapon_attach.bone_name)
+	if hand_i < 0:
+		return
+	var wrist: Vector3 = _skeleton.to_global(_skeleton.get_bone_global_pose(hand_i).origin)
+	var aim := facing_forward_xz()
+	aim.y = 0.0
+	if aim.length_squared() < 0.0001:
+		aim = Vector3(0.0, 0.0, 1.0)
+	else:
+		aim = aim.normalized()
+	var palm := wrist + aim * palm_ahead + Vector3(0.0, -drop, 0.0)
+	var basis := Basis()
+	basis.x = -aim
+	basis.y = Vector3.UP
+	basis.z = basis.x.cross(basis.y)
+	if basis.z.length_squared() < 0.0001:
+		return
+	basis.z = basis.z.normalized()
+	basis.y = basis.z.cross(basis.x).normalized()
+	basis = basis.orthonormalized()
+	gun.global_transform = Transform3D(
+		basis.scaled(Vector3.ONE * world_scale),
+		palm - basis * (grip_local * world_scale)
+	)
+
+
+## Right palm on the pistol grip, left palm on the handguard. Scale follows the hand span.
+func _fit_rifle_to_hands(gun: Node3D, fit: Dictionary) -> void:
+	if _skeleton == null or gun == null:
+		return
+	_skeleton.force_update_all_bone_transforms()
+	var grip: Vector3 = fit["grip"]
+	var guard: Vector3 = fit["guard"]
+	var right := _palm_world("Right")
+	var left := _palm_world("Left")
+	if not right.is_finite() or not left.is_finite():
+		return
+	var world_dir := left - right
+	var span := world_dir.length()
+	var local_dir := guard - grip
+	var local_span := local_dir.length()
+	var ahead := world_dir.dot(facing_forward_xz())
+	if span < 0.12 or local_span < 0.01 or ahead < 0.08:
+		_fit_held_weapon(gun, 0.88, grip, 0.02, 0.0)
+		return
+	world_dir /= span
+	local_dir /= local_span
+	var scale := clampf(span / local_span, RIFLE_SCALE_MIN, RIFLE_SCALE_MAX)
+	var basis := _basis_mapping_hold(local_dir, world_dir)
+	if basis.determinant() == 0.0:
+		return
+	gun.global_transform = Transform3D(
+		basis.scaled(Vector3.ONE * scale),
+		right - basis * (grip * scale)
+	)
+
+
+func _palm_world(side: String) -> Vector3:
+	var wrist := _bone_world("mixamorig_%sHand" % side)
+	var knuckle := _bone_world("mixamorig_%sHandMiddle1" % side)
+	if not wrist.is_finite():
+		return wrist
+	if not knuckle.is_finite():
+		return wrist
+	return wrist.lerp(knuckle, 0.48)
+
+
+func _bone_world(bone_name: String) -> Vector3:
+	var idx := _skeleton.find_bone(bone_name)
+	if idx < 0:
+		idx = _skeleton.find_bone(bone_name.replace("_", ":"))
+	if idx < 0:
+		return Vector3.INF
+	return _skeleton.to_global(_skeleton.get_bone_global_pose(idx).origin)
+
+
+## Maps the grip-to-handguard axis onto the right-to-left palm line and keeps the rifle upright.
+func _basis_mapping_hold(local_dir: Vector3, world_dir: Vector3) -> Basis:
+	var local_basis := _hold_basis(local_dir)
+	var world_basis := _hold_basis(world_dir)
+	if local_basis.determinant() == 0.0 or world_basis.determinant() == 0.0:
+		return Basis()
+	return (world_basis * local_basis.inverse()).orthonormalized()
+
+
+func _hold_basis(forward: Vector3) -> Basis:
+	var up := Vector3.UP - forward * Vector3.UP.dot(forward)
+	if up.length_squared() < 0.0001:
+		up = Vector3.FORWARD - forward * Vector3.FORWARD.dot(forward)
+	if up.length_squared() < 0.0001:
+		return Basis()
+	up = up.normalized()
+	var side := up.cross(forward)
+	if side.length_squared() < 0.0001:
+		return Basis()
+	side = side.normalized()
+	up = forward.cross(side).normalized()
+	var basis := Basis()
+	basis.x = side
+	basis.y = up
+	basis.z = forward
+	return basis.orthonormalized()
+
+
+func _clip_leaf(anim_name: String) -> String:
+	if anim_name.contains("/"):
+		return anim_name.get_file()
+	return anim_name
+
+
+func _is_upper_weapon_bone(bone_name: String) -> bool:
+	var n := bone_name.to_lower()
+	if n.contains("hips") or n.contains("upleg") or n.contains("leg") or n.contains("foot") or n.contains("toe"):
+		return false
+	return (
+		n.contains("spine")
+		or n.contains("neck")
+		or n.contains("head")
+		or n.contains("shoulder")
+		or n.contains("arm")
+		or n.contains("hand")
+		or n.contains("thumb")
+		or n.contains("index")
+		or n.contains("middle")
+		or n.contains("ring")
+		or n.contains("pinky")
+	)
+
+
+func _cache_weapon_upper_poses() -> void:
+	_upper_bones.clear()
+	_pistol_upper.clear()
+	_rifle_upper.clear()
+	_pistol_crouch_upper.clear()
+	_rifle_crouch_upper.clear()
+	if _skeleton == null or _anim == null:
+		return
+	for i in _skeleton.get_bone_count():
+		if _is_upper_weapon_bone(String(_skeleton.get_bone_name(i))):
+			_upper_bones.append(i)
+	if _anim_pistol_idle != "":
+		_pistol_upper = _sample_upper_pose(_anim_pistol_idle)
+	if _anim_rifle_idle != "":
+		_rifle_upper = _sample_upper_pose(_anim_rifle_idle)
+	if _anim_pistol_crouch_idle != "":
+		_pistol_crouch_upper = _sample_upper_pose(_anim_pistol_crouch_idle)
+	if _anim_rifle_crouch_idle != "":
+		_rifle_crouch_upper = _sample_upper_pose(_anim_rifle_crouch_idle)
+
+
+func _sample_upper_pose(clip: String) -> Dictionary:
+	var pose := {}
+	var prev_blend := _anim.playback_default_blend_time
+	_anim.playback_default_blend_time = 0.0
+	_anim.play(clip, 0.0)
+	_anim.seek(0.0, true)
+	_anim.advance(0.0)
+	if _skeleton != null:
+		_skeleton.force_update_all_bone_transforms()
+	for i in _upper_bones:
+		pose[i] = [
+			_skeleton.get_bone_pose_rotation(i),
+			_skeleton.get_bone_pose_position(i),
+		]
+	_anim.playback_default_blend_time = prev_blend
+	return pose
+
+
+func _weapon_upper_pose(crouched: bool) -> Dictionary:
+	if crouched:
+		if _weapon_stance == "pistol" and not _pistol_crouch_upper.is_empty():
+			return _pistol_crouch_upper
+		if _weapon_stance == "rifle" and not _rifle_crouch_upper.is_empty():
+			return _rifle_crouch_upper
+	if _weapon_stance == "pistol":
+		return _pistol_upper
+	return _rifle_upper
+
+
+func _apply_weapon_upper() -> void:
+	if _skeleton == null or is_dying or is_dead or _weapon_stance == "":
+		return
+	if _anim == null or not _anim.is_playing():
+		return
+	var leaf := _clip_leaf(String(_anim.current_animation))
+	var walk_leaf := _clip_leaf(_anim_walk)
+	var run_leaf := _clip_leaf(_anim_run)
+	var crouch_leaf := _clip_leaf(_anim_crouch_run)
+	if leaf != walk_leaf and leaf != run_leaf and leaf != crouch_leaf:
+		return
+	var pose: Dictionary = _weapon_upper_pose(leaf == crouch_leaf)
+	if pose.is_empty():
+		return
+	for bone_i in pose.keys():
+		var stored: Array = pose[bone_i]
+		_skeleton.set_bone_pose_rotation(int(bone_i), stored[0])
+		_skeleton.set_bone_pose_position(int(bone_i), stored[1])
 
 
 func _move_clip_for_posture() -> String:
@@ -373,7 +758,7 @@ func _play_idle() -> void:
 		return
 	if _is_playing_anim(clip):
 		return
-	_anim.play(clip)
+	_play_clip(clip)
 
 
 func _play_locomotion() -> void:
@@ -383,7 +768,54 @@ func _play_locomotion() -> void:
 	# Critical: StringName != String would restart the clip every hex.
 	if _is_playing_anim(clip):
 		return
-	_anim.play(clip)
+	_play_clip(clip)
+
+
+func _play_clip(clip: String, blend: float = ANIM_BLEND) -> void:
+	var speed := 1.0
+	if clip == _anim_walk:
+		speed = WALK_ANIM_SPEED
+	elif clip == _anim_crouch_run:
+		speed = CROUCH_WALK_ANIM_SPEED
+	_anim.play(clip, blend, speed)
+
+
+func prepare_death() -> void:
+	if _death_clips.is_empty():
+		_death_clip = _anim_death_rifle if _anim_death_rifle != "" else _anim_death_plain
+	else:
+		_death_clip = _death_clips[randi() % _death_clips.size()]
+	if _death_clip.ends_with(ANIM_DEATH_3) or _death_clip == ANIM_DEATH_3:
+		_death_fall_local = DEATH3_FALL_LOCAL
+		_death_fall_reach = DEATH3_FALL_REACH
+	elif _death_clip.ends_with(ANIM_DEATH_2) or _death_clip == ANIM_DEATH_2:
+		_death_fall_local = DEATH2_FALL_LOCAL
+		_death_fall_reach = DEATH2_FALL_REACH
+	else:
+		_death_fall_local = DEATH_FALL_LOCAL
+		_death_fall_reach = DEATH_FALL_REACH
+
+
+func death_fall_reach() -> float:
+	return _death_fall_reach
+
+
+func death_fall_dir_world(yaw: float = NAN) -> Vector3:
+	var use_yaw := facing_yaw() if is_nan(yaw) else yaw
+	var local := _death_fall_local
+	var c := cos(use_yaw)
+	var s := sin(use_yaw)
+	return Vector3(local.x * c + local.z * s, 0.0, -local.x * s + local.z * c)
+
+
+func yaw_for_death_fall(world_dir: Vector3) -> float:
+	var dir := world_dir
+	dir.y = 0.0
+	if dir.length_squared() < 0.0001:
+		return facing_yaw()
+	var want := atan2(dir.x, dir.z)
+	var local_ang := atan2(_death_fall_local.x, _death_fall_local.z)
+	return want - local_ang
 
 
 func _anim_length(anim_name: String) -> float:
@@ -400,10 +832,48 @@ func face_world(world_target: Vector3) -> void:
 
 
 func facing_forward_xz() -> Vector3:
-	var yaw := 0.0
-	if _model_root != null:
-		yaw = _model_root.rotation.y
+	var yaw := facing_yaw()
 	return Vector3(sin(yaw), 0.0, cos(yaw))
+
+
+func facing_yaw() -> float:
+	if _model_root == null:
+		return 0.0
+	return _model_root.rotation.y
+
+
+func set_facing_yaw(yaw: float) -> void:
+	if _model_root == null:
+		return
+	_model_root.rotation.y = yaw
+
+
+func yaw_toward(from_world: Vector3, to_world: Vector3) -> float:
+	var d := to_world - from_world
+	d.y = 0.0
+	if d.length_squared() < 0.0001:
+		return facing_yaw()
+	return atan2(d.x, d.z) + MODEL_YAW_OFFSET
+
+
+func _fire_clip() -> String:
+	if _weapon_stance == "rifle" and _anim_rifle_fire != "":
+		return _anim_rifle_fire
+	if _anim_fire == "" or _anim_fire == _anim_idle:
+		return _idle_clip_for_posture()
+	return _anim_fire
+
+
+func play_reload() -> bool:
+	if is_dead or is_dying:
+		return false
+	if _anim == null or _weapon_stance != "rifle" or _anim_rifle_reload == "":
+		return false
+	_play_clip(_anim_rifle_reload)
+	await get_tree().create_timer(_anim_length(_anim_rifle_reload)).timeout
+	if not is_dead and not is_dying and not is_moving:
+		_play_idle()
+	return true
 
 
 func play_fire() -> void:
@@ -412,8 +882,11 @@ func play_fire() -> void:
 	if _anim == null or _anim_fire == "":
 		await get_tree().create_timer(0.15).timeout
 		return
-	_anim.play(_anim_fire)
-	await get_tree().create_timer(_anim_length(_anim_fire)).timeout
+	var fire_clip := _fire_clip()
+	if fire_clip == "":
+		fire_clip = _idle_clip_for_posture()
+	_play_clip(fire_clip)
+	await get_tree().create_timer(_anim_length(fire_clip)).timeout
 	if not is_dead and not is_dying and not is_moving:
 		_play_idle()
 
@@ -487,6 +960,8 @@ func _process(delta: float) -> void:
 	if _anim != null and _anim.active:
 		_anim.advance(delta)
 		_lock_hips_in_place()
+		_apply_weapon_upper()
+	_update_held_weapon_visual()
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
@@ -518,7 +993,7 @@ func set_max_hp(value: int) -> void:
 		_refresh_hp_bar()
 
 
-func set_hp(value: int, animate_death: bool = true, front_blocked: bool = false) -> void:
+func set_hp(value: int, animate_death: bool = true, death_yaw: float = NAN) -> void:
 	var prev := hp
 	hp = value
 	if not _max_initialized:
@@ -529,22 +1004,22 @@ func set_hp(value: int, animate_death: bool = true, front_blocked: bool = false)
 	_refresh_label()
 	_refresh_hp_bar()
 	if animate_death and prev > 0 and hp <= 0 and not is_dead:
-		play_death(front_blocked)
+		play_death(death_yaw)
 	elif hp > 0 and is_dead:
 		_reset_alive_visual()
 
 
-func apply_hit(damage: int, hp_after: int, front_blocked: bool = false, crit: bool = false) -> void:
+func apply_hit(damage: int, hp_after: int, death_yaw: float = NAN, crit: bool = false) -> void:
 	show_damage_number(damage, crit)
 	await flash_hit()
 	var will_die := hp > 0 and hp_after <= 0 and not is_dead
 	set_hp(hp_after, false)
 	if will_die:
-		await play_death(front_blocked)
+		await play_death(death_yaw)
 
 
 ## hits: Array of {damage, crit} — one float per cartridge (burst).
-func apply_hits(hits: Array, hp_after: int, front_blocked: bool = false) -> void:
+func apply_hits(hits: Array, hp_after: int, death_yaw: float = NAN) -> void:
 	if hits.is_empty():
 		await flash_hit()
 		set_hp(hp_after, false)
@@ -567,7 +1042,7 @@ func apply_hits(hits: Array, hp_after: int, front_blocked: bool = false) -> void
 	var will_die := hp > 0 and hp_after <= 0 and not is_dead
 	set_hp(hp_after, false)
 	if will_die:
-		await play_death(front_blocked)
+		await play_death(death_yaw)
 
 
 func apply_heal(heal: int, hp_after: int) -> void:
@@ -604,19 +1079,12 @@ func snap_to(world_pos: Vector3) -> void:
 	_play_idle()
 
 
-func animate_move_to(world_pos: Vector3, with_sfx: bool = false, stop_at_end: bool = true) -> void:
+func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: bool = true) -> void:
 	if is_dead or is_dying:
 		return
 	if _move_tween != null and is_instance_valid(_move_tween):
 		_move_tween.kill()
 	is_moving = true
-	if with_sfx:
-		if posture == "run":
-			## Run footstep SFX off for now (walk cadence was every other hex).
-			_run_foot_hex = 0
-		else:
-			_run_foot_hex = 0
-			Sfx.play_walk()
 	_feet_y = world_pos.y
 	var target := Vector3(world_pos.x, _feet_y, world_pos.z)
 	_face_toward(target)
@@ -635,7 +1103,6 @@ func animate_move_to(world_pos: Vector3, with_sfx: bool = false, stop_at_end: bo
 		_move_tween = null
 		if stop_at_end:
 			is_moving = false
-			_run_foot_hex = 0
 			_play_idle()
 
 
@@ -727,7 +1194,7 @@ func flash_hit() -> void:
 	_clear_overlay()
 
 
-func play_death(front_blocked: bool = false) -> void:
+func play_death(death_yaw: float = NAN) -> void:
 	if is_dying or is_dead:
 		return
 	is_dying = true
@@ -737,15 +1204,14 @@ func play_death(front_blocked: bool = false) -> void:
 		_move_tween.kill()
 	_move_tween = null
 	is_moving = false
+	if is_finite(death_yaw):
+		set_facing_yaw(death_yaw)
 	Sfx.play_death()
-	# Clear front → fall with rifle; obstacle ahead → compact death.
-	var clip := ""
-	if front_blocked:
-		clip = _anim_death_plain if _anim_death_plain != "" else _anim_death_rifle
-	else:
-		clip = _anim_death_rifle if _anim_death_rifle != "" else _anim_death_plain
+	if _death_clip == "":
+		prepare_death()
+	var clip := _death_clip if _death_clip != "" else (_anim_death_rifle if _anim_death_rifle != "" else _anim_death_plain)
 	if _anim != null and clip != "":
-		_anim.play(clip)
+		_play_clip(clip)
 		await get_tree().create_timer(_anim_length(clip)).timeout
 	else:
 		var tint := Color(0.25, 0.25, 0.25, 1.0)
@@ -798,6 +1264,7 @@ func _reset_alive_visual() -> void:
 	_apply_posture_visual()
 	_refresh_hp_bar()
 	_play_idle()
+	_update_held_weapon_visual()
 
 
 func _refresh_label() -> void:

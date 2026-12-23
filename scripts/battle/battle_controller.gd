@@ -16,9 +16,10 @@ var inventory_ap_cost: int = 2
 ## Max AP/HP from player snapshot or ZZLos.compute_* after rules.
 var max_ap: int = 0
 var max_hp: int = 0
-const PROJECTILE_TIME := 0.35
+const PROJECTILE_TIME := 0.045
 const ProjectileBoltScript := preload("res://scripts/battle/projectile_bolt.gd")
-const WallBurstScript := preload("res://scripts/battle/wall_burst.gd")
+const BloodImpactScene := preload("res://effects/BloodImpact.tscn")
+const WallImpactScene := preload("res://effects/WallImpact.tscn")
 
 signal ap_changed(value: int)
 signal hp_changed(value: int)
@@ -84,6 +85,7 @@ var in_battle: bool = false
 var _playing_events: bool = false
 var _resolve_queue: Array = [] # pending battle_state / battle_end payloads
 var _turn_start_pos: Vector2i = Vector2i.ZERO
+var _turn_start_yaw: float = 0.0
 var _turn_start_ap: int = 0
 var _turn_start_posture: String = "stand"
 var _turn_start_medkits: int = 5
@@ -375,6 +377,7 @@ func _rebuild_weapons_from_equipped() -> void:
 		local_ammo_reserve = 0
 		weapons_changed.emit(local_weapons, local_active_weapon_idx)
 		ammo_changed.emit(local_ammo_in_mag, local_ammo_reserve)
+		_sync_unit_held_weapon(your_id)
 		return
 	var aw: Dictionary = local_weapons[local_active_weapon_idx]
 	_apply_active_weapon_stats(aw)
@@ -382,6 +385,7 @@ func _rebuild_weapons_from_equipped() -> void:
 	_set_ammo_from_weapon(aw)
 	weapons_changed.emit(local_weapons, local_active_weapon_idx)
 	ammo_changed.emit(local_ammo_in_mag, local_ammo_reserve)
+	_sync_unit_held_weapon(your_id)
 
 
 func _weapon_dict_from_catalog(item_id: String, loaded_ammo_id: String = "") -> Dictionary:
@@ -672,6 +676,7 @@ func _apply_local_switch(slot_index: int) -> void:
 	## weapons first so UI active_idx is correct before set_ammo/set_reload_cost.
 	weapons_changed.emit(local_weapons, local_active_weapon_idx)
 	ammo_changed.emit(local_ammo_in_mag, local_ammo_reserve)
+	_sync_unit_held_weapon(your_id)
 
 
 func _apply_active_weapon_stats(w: Dictionary) -> void:
@@ -1269,6 +1274,7 @@ func _play_switch_weapon_event(e: Dictionary) -> void:
 			weapons_changed.emit(local_weapons, local_active_weapon_idx)
 	if actor_id != your_id:
 		Sfx.play_weapon_switch()
+	_sync_unit_held_weapon(actor_id)
 	await get_tree().create_timer(0.25).timeout
 
 
@@ -1278,7 +1284,12 @@ func _play_reload_event(e: Dictionary) -> void:
 	## Local already heard SFX on ПКМ queue; opponents hear it on resolve.
 	if actor_id != your_id:
 		Sfx.play_reload()
-	await get_tree().create_timer(0.35).timeout
+	var uv: ZZUnitView = unit_nodes.get(actor_id)
+	var played := false
+	if uv != null and is_instance_valid(uv):
+		played = await uv.play_reload()
+	if not played:
+		await get_tree().create_timer(0.35).timeout
 
 
 func _play_medkit_event(e: Dictionary) -> void:
@@ -1387,7 +1398,7 @@ func _play_shoot_event(e: Dictionary) -> void:
 	if hit_wall:
 		## Don't play miss.wav here — it was stealing the gunshot pool slot.
 		Sfx.play_hit_wall()
-		await _wall_burst_at(impact)
+		_wall_burst_at(impact, impact - _unit_muzzle(actor), false, Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0))))
 		return
 	var target: ZZUnitView = unit_nodes.get(target_id)
 	if target == null or not is_instance_valid(target):
@@ -1398,12 +1409,14 @@ func _play_shoot_event(e: Dictionary) -> void:
 	var hits_v: Variant = e.get("hits", [])
 	var hits: Array = hits_v if typeof(hits_v) == TYPE_ARRAY else []
 	if damage > 0:
-		var blocked := _is_death_front_blocked(target_id, target)
+		spawn_blood_impact(impact, impact - _unit_muzzle(actor))
+		target.prepare_death()
+		var death_yaw := _death_fall_yaw(target_id, target)
 		# Duplet: one float (total after ПУ); crit style if any barrel critted.
 		if act_type == "duplet":
-			await target.apply_hit(damage, hp_after, blocked, crit)
+			await target.apply_hit(damage, hp_after, death_yaw, crit)
 		elif hits.size() > 1:
-			await target.apply_hits(hits, hp_after, blocked)
+			await target.apply_hits(hits, hp_after, death_yaw)
 		elif hits.size() == 1:
 			var h0: Variant = hits[0]
 			var hcrit := crit
@@ -1411,13 +1424,14 @@ func _play_shoot_event(e: Dictionary) -> void:
 			if typeof(h0) == TYPE_DICTIONARY:
 				hdmg = int(h0.get("damage", damage))
 				hcrit = bool(h0.get("crit", crit))
-			await target.apply_hit(hdmg, hp_after, blocked, hcrit)
+			await target.apply_hit(hdmg, hp_after, death_yaw, hcrit)
 		else:
-			await target.apply_hit(damage, hp_after, blocked, crit)
+			await target.apply_hit(damage, hp_after, death_yaw, crit)
 	else:
-		## Miss: gunshot(s) already played; keep «мимо» float, no old miss.wav.
+		## Miss on a character: no blood and no sparks. Keep the «мимо» float.
 		await target.apply_miss()
-		target.set_hp(hp_after, true, _is_death_front_blocked(target_id, target))
+		target.prepare_death()
+		target.set_hp(hp_after, true, _death_fall_yaw(target_id, target))
 	if players.has(target_id):
 		players[target_id]["hp"] = hp_after
 	if target_id == your_id:
@@ -1478,37 +1492,98 @@ func _ray_hit_unit_t(origin: Vector3, dir: Vector3, feet: Vector3, height: float
 	return t
 
 
-func _is_death_front_blocked(pid: String, uv: ZZUnitView) -> bool:
-	if grid == null or uv == null or not is_instance_valid(uv):
-		return false
+func _death_fall_yaw(pid: String, uv: ZZUnitView) -> float:
+	if uv == null or not is_instance_valid(uv):
+		return NAN
+	var current := uv.facing_yaw()
+	if grid == null:
+		return current
+	if _death_corridor_clear(pid, uv, current):
+		return current
 	var pd: Dictionary = players.get(pid, {})
 	var cell := Vector2i(int(pd.get("x", 0)), int(pd.get("y", 0)))
-	var facing := uv.facing_forward_xz()
 	var origin := grid.grid_to_world(cell.x, cell.y)
-	var best_n := Vector2i(-1, -1)
-	var best_dot := -INF
+	var best_yaw := current
+	var best_clear := -1
+	var best_turn := INF
 	for n in ZZLos.hex_neighbors(cell.x, cell.y):
 		var nb: Vector2i = n
-		if nb.x < 0 or nb.y < 0 or nb.x >= ZZGridView.GRID_COLS or nb.y >= ZZGridView.GRID_ROWS:
-			continue
+		## grid_to_world works off-map too, so edge deaths can fall outward.
 		var delta := grid.grid_to_world(nb.x, nb.y) - origin
 		delta.y = 0.0
 		if delta.length_squared() < 0.0001:
 			continue
-		var d := delta.normalized().dot(facing)
-		if d > best_dot:
-			best_dot = d
-			best_n = nb
-	# Need a clearly forward neighbor; otherwise treat as clear.
-	if best_n.x < 0 or best_dot < 0.35:
+		var yaw := uv.yaw_for_death_fall(delta)
+		var clear_n := _death_corridor_clear_count(pid, uv, yaw)
+		var turn := absf(wrapf(yaw - current, -PI, PI))
+		if clear_n > best_clear or (clear_n == best_clear and turn < best_turn):
+			best_clear = clear_n
+			best_turn = turn
+			best_yaw = yaw
+	return best_yaw
+
+
+func _death_corridor_clear(pid: String, uv: ZZUnitView, yaw: float) -> bool:
+	return _death_corridor_clear_count(pid, uv, yaw) >= _death_corridor_checks()
+
+
+func _death_corridor_samples() -> int:
+	return 5
+
+
+func _death_corridor_checks() -> int:
+	return _death_corridor_samples() * 3
+
+
+func _death_corridor_clear_count(pid: String, uv: ZZUnitView, yaw: float) -> int:
+	var pd: Dictionary = players.get(pid, {})
+	var cell := Vector2i(int(pd.get("x", 0)), int(pd.get("y", 0)))
+	var origin := grid.grid_to_world(cell.x, cell.y)
+	var fall := uv.death_fall_dir_world(yaw)
+	if fall.length_squared() < 0.0001:
+		return 0
+	fall = fall.normalized()
+	var side := Vector3(-fall.z, 0.0, fall.x)
+	var clear_n := 0
+	var samples := _death_corridor_samples()
+	var reach := uv.death_fall_reach()
+	for i in samples:
+		var dist := reach * float(i + 1) / float(samples)
+		for lat in [-0.38, 0.0, 0.38]:
+			var at := origin + fall * dist + side * float(lat)
+			if _death_point_clear(pid, cell, at):
+				clear_n += 1
+	return clear_n
+
+
+func _death_point_clear(pid: String, cell: Vector2i, at: Vector3) -> bool:
+	var hit := grid.world_to_grid(at)
+	var center := grid.grid_to_world(hit.x, hit.y)
+	var flat := Vector2(at.x - center.x, at.z - center.z).length()
+	## Off the slab: empty space, not an object.
+	if flat > ZZGridView.HEX_SIZE:
+		return true
+	if hit == cell:
+		return true
+	if grid.has_wall(hit.x, hit.y) or _hex_has_other_unit(pid, hit):
 		return false
-	return grid.has_wall(best_n.x, best_n.y)
+	return true
 
 
-func _fly_projectile(from: Vector3, to: Vector3, tint: Color, preview: bool = false) -> void:
+func _hex_has_other_unit(pid: String, cell: Vector2i) -> bool:
+	for other_id in players.keys():
+		if str(other_id) == pid:
+			continue
+		var od: Dictionary = players[other_id]
+		if int(od.get("x", -1)) == cell.x and int(od.get("y", -1)) == cell.y:
+			return true
+	return false
+
+
+func _fly_projectile(from: Vector3, to: Vector3, _tint: Color, preview: bool = false) -> void:
 	var bolt: Node3D = ProjectileBoltScript.new()
 	bolt.set_meta("zz_preview", preview)
-	bolt.set("tint", tint.lightened(0.35))
+	bolt.set("tint", Color(1.0, 0.97, 0.92, 0.78))
 	units_root.add_child(bolt)
 	var start := from
 	var end := to
@@ -1517,6 +1592,7 @@ func _fly_projectile(from: Vector3, to: Vector3, tint: Color, preview: bool = fa
 	if start.y < 0.3:
 		start.y = 1.1
 	bolt.global_position = start
+	bolt.aim_at(end)
 	var tw := units_root.create_tween()
 	tw.tween_property(bolt, "global_position", end, PROJECTILE_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	await tw.finished
@@ -1543,18 +1619,32 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 	await get_tree().create_timer(0.12).timeout
 	await _fly_projectile(_unit_muzzle(actor), impact, actor.color, true)
 	if hit_wall:
-		await _wall_burst_at(impact)
+		var wc_burst: Vector2i = outcome.get("wall", Vector2i.ZERO)
+		_wall_burst_at(impact, impact - _unit_muzzle(actor), true, wc_burst)
 		return
 	if is_instance_valid(target) and not target.is_dead and not target.is_dying:
 		await target.flash_hit()
 
 
-func _wall_burst_at(world_pos: Vector3) -> void:
-	var fx: Node3D = WallBurstScript.new()
-	fx.set_meta("zz_preview", true)
+func spawn_blood_impact(hit_pos: Vector3, shot_dir: Vector3) -> void:
+	if units_root == null:
+		return
+	var fx: Node3D = BloodImpactScene.instantiate()
 	units_root.add_child(fx)
-	fx.global_position = world_pos
-	await fx.run()
+	fx.play(hit_pos, shot_dir)
+
+
+func _wall_burst_at(world_pos: Vector3, shot_dir: Vector3, preview: bool = false, cell: Vector2i = Vector2i(-1, -1)) -> void:
+	if units_root == null:
+		return
+	var fx: Node3D = WallImpactScene.instantiate()
+	if preview:
+		fx.set_meta("zz_preview", true)
+	units_root.add_child(fx)
+	var tint := Color(0.72, 0.70, 0.66)
+	if grid != null and cell.x >= 0 and cell.y >= 0:
+		tint = grid.obstacle_impact_color(cell.x, cell.y)
+	fx.play(world_pos, shot_dir, tint)
 
 
 func _clear_preview_projectiles() -> void:
@@ -1599,6 +1689,13 @@ func _apply_state(state: Variant, reset_queue: bool, snap_positions: bool) -> vo
 	var list: Array = st.get("players", [])
 	var seen: Dictionary = {}
 	var idx := 0
+	for p0 in list:
+		if typeof(p0) != TYPE_DICTIONARY:
+			continue
+		var pd0: Dictionary = p0
+		var pid0 := str(pd0.get("id", ""))
+		if pid0 != "":
+			players[pid0] = pd0
 	for p in list:
 		if typeof(p) != TYPE_DICTIONARY:
 			continue
@@ -1611,16 +1708,22 @@ func _apply_state(state: Variant, reset_queue: bool, snap_positions: bool) -> vo
 		if pd.has("max_hp"):
 			uv.set_max_hp(maxi(1, int(pd.get("max_hp", 100))))
 		var hp_val := int(pd.get("hp", 0))
-		if uv.is_dead or uv.is_dying:
-			uv.set_hp(hp_val, false)
-		else:
-			uv.set_hp(hp_val, snap_positions)
 		var gx := int(pd.get("x", 0))
 		var gy := int(pd.get("y", 0))
+		if uv.is_dead or uv.is_dying:
+			uv.set_hp(hp_val, false)
+		elif hp_val <= 0:
+			## Place the corpse on its hex before the side fall.
+			uv.snap_to(grid.grid_to_world(gx, gy))
+			uv.prepare_death()
+			uv.set_hp(hp_val, snap_positions, _death_fall_yaw(pid, uv))
+		else:
+			uv.set_hp(hp_val, snap_positions)
 		var posture := str(pd.get("posture", "stand"))
 		if posture == "":
 			posture = "stand"
 		uv.set_posture(posture)
+		_sync_unit_held_weapon(pid)
 		## Level in nick for enemies only.
 		if pid != your_id:
 			uv.set_level(maxi(1, int(pd.get("level", 1))))
@@ -1642,10 +1745,12 @@ func _apply_state(state: Variant, reset_queue: bool, snap_positions: bool) -> vo
 			local_pos = Vector2i(gx, gy)
 			local_posture = posture
 			_turn_start_pos = local_pos
+			_turn_start_yaw = uv.facing_yaw()
 			_turn_start_ap = local_ap
 			_turn_start_posture = local_posture
 			_turn_start_medkits = local_medkits
 			_apply_local_weapon(pd)
+			_sync_unit_held_weapon(your_id)
 			_apply_quick_from_payload(pd)
 			ap_changed.emit(local_ap)
 			hp_changed.emit(local_hp)
@@ -1670,7 +1775,9 @@ func _rewind_local_to_turn_start() -> void:
 		var uv: ZZUnitView = unit_nodes[your_id]
 		if uv != null and is_instance_valid(uv) and not uv.is_dead:
 			uv.snap_to(grid.grid_to_world(_turn_start_pos.x, _turn_start_pos.y))
+			uv.set_facing_yaw(_turn_start_yaw)
 			uv.set_posture(_turn_start_posture)
+			_sync_unit_held_weapon(your_id)
 	if grid != null:
 		grid.set_highlight(Vector2i(-1, -1))
 	_clear_hover_path()
@@ -1703,6 +1810,42 @@ func clear_battle_visuals() -> void:
 	_clear_aim_previews()
 
 
+func _held_weapon_id_from_player(pd: Dictionary) -> String:
+	var weapons: Variant = pd.get("weapons", [])
+	var idx := int(pd.get("active_weapon_idx", 0))
+	if typeof(weapons) == TYPE_ARRAY and idx >= 0 and idx < weapons.size() and typeof(weapons[idx]) == TYPE_DICTIONARY:
+		var listed := str(weapons[idx].get("id", ""))
+		if listed != "":
+			return listed
+	var weapon: Variant = pd.get("weapon", {})
+	if typeof(weapon) == TYPE_DICTIONARY:
+		return str(weapon.get("id", ""))
+	return ""
+
+
+func _local_held_weapon_id() -> String:
+	if local_active_weapon_idx >= 0 and local_active_weapon_idx < local_weapons.size():
+		if typeof(local_weapons[local_active_weapon_idx]) == TYPE_DICTIONARY:
+			return str(local_weapons[local_active_weapon_idx].get("id", ""))
+	if your_id != "" and players.has(your_id) and typeof(players[your_id]) == TYPE_DICTIONARY:
+		return _held_weapon_id_from_player(players[your_id])
+	return ""
+
+
+func _sync_unit_held_weapon(pid: String) -> void:
+	if pid == "" or not unit_nodes.has(pid):
+		return
+	var uv: ZZUnitView = unit_nodes[pid]
+	if uv == null or not is_instance_valid(uv):
+		return
+	var weapon_id := ""
+	if pid == your_id:
+		weapon_id = _local_held_weapon_id()
+	elif players.has(pid) and typeof(players[pid]) == TYPE_DICTIONARY:
+		weapon_id = _held_weapon_id_from_player(players[pid])
+	uv.set_held_weapon(weapon_id)
+
+
 func _ensure_unit(pid: String, nick: String, idx: int) -> void:
 	if unit_nodes.has(pid):
 		return
@@ -1711,6 +1854,7 @@ func _ensure_unit(pid: String, nick: String, idx: int) -> void:
 	var color: Color = _colors[idx % _colors.size()]
 	uv.setup(pid, nick, color)
 	unit_nodes[pid] = uv
+	_sync_unit_held_weapon(pid)
 
 
 func _start_deadline() -> void:
@@ -2200,6 +2344,19 @@ func _apply_local_posture_visual() -> void:
 			uv.set_posture(local_posture)
 
 
+func _yaw_toward_target(from_pos: Vector2i, target_id: String, fallback_yaw: float) -> float:
+	if target_id == "" or grid == null or not unit_nodes.has(your_id):
+		return fallback_yaw
+	var actor: ZZUnitView = unit_nodes[your_id]
+	var target: ZZUnitView = unit_nodes.get(target_id)
+	if actor == null or target == null or not is_instance_valid(actor) or not is_instance_valid(target):
+		return fallback_yaw
+	return actor.yaw_toward(
+		grid.grid_to_world(from_pos.x, from_pos.y),
+		target.global_position
+	)
+
+
 func _recompute_local_from_queue() -> void:
 	_clear_preview_projectiles()
 	local_pos = _turn_start_pos
@@ -2220,7 +2377,9 @@ func _recompute_local_from_queue() -> void:
 		var uv: ZZUnitView = unit_nodes[your_id]
 		if uv != null and is_instance_valid(uv) and not uv.is_dead:
 			uv.snap_to(grid.grid_to_world(local_pos.x, local_pos.y))
+			uv.set_facing_yaw(_turn_start_yaw)
 			uv.set_posture(local_posture)
+	var sim_yaw := _turn_start_yaw
 	var run_streak := 0
 	for a in action_queue:
 		if typeof(a) != TYPE_DICTIONARY:
@@ -2235,13 +2394,22 @@ func _recompute_local_from_queue() -> void:
 				else:
 					mcost = _move_cost_for(local_posture)
 					run_streak = 0
-				local_pos = Vector2i(int(act.get("x", 0)), int(act.get("y", 0)))
+				var next_pos := Vector2i(int(act.get("x", 0)), int(act.get("y", 0)))
+				if unit_nodes.has(your_id):
+					var face_uv: ZZUnitView = unit_nodes[your_id]
+					if face_uv != null and is_instance_valid(face_uv):
+						sim_yaw = face_uv.yaw_toward(
+							grid.grid_to_world(local_pos.x, local_pos.y),
+							grid.grid_to_world(next_pos.x, next_pos.y)
+						)
+				local_pos = next_pos
 				local_ap -= mcost
 			"shoot":
 				local_ap -= shoot_cost
 				if not _active_weapon_melee():
 					local_ammo_in_mag = maxi(0, local_ammo_in_mag - 1)
 					_sync_active_weapon_ammo_local()
+				sim_yaw = _yaw_toward_target(local_pos, str(act.get("target_id", "")), sim_yaw)
 				run_streak = 0
 			"burst":
 				var bw := _active_weapon_dict()
@@ -2252,6 +2420,7 @@ func _recompute_local_from_queue() -> void:
 						br = local_ammo_in_mag
 					local_ammo_in_mag = maxi(0, local_ammo_in_mag - br)
 					_sync_active_weapon_ammo_local()
+				sim_yaw = _yaw_toward_target(local_pos, str(act.get("target_id", "")), sim_yaw)
 				run_streak = 0
 			"duplet":
 				var dw := _active_weapon_dict()
@@ -2259,6 +2428,7 @@ func _recompute_local_from_queue() -> void:
 				if not _active_weapon_melee():
 					local_ammo_in_mag = maxi(0, local_ammo_in_mag - 2)
 					_sync_active_weapon_ammo_local()
+				sim_yaw = _yaw_toward_target(local_pos, str(act.get("target_id", "")), sim_yaw)
 				run_streak = 0
 			"posture":
 				local_posture = str(act.get("posture", "stand"))
@@ -2295,7 +2465,9 @@ func _recompute_local_from_queue() -> void:
 		var uv2: ZZUnitView = unit_nodes[your_id]
 		if uv2 != null and is_instance_valid(uv2) and not uv2.is_dead:
 			uv2.snap_to(grid.grid_to_world(local_pos.x, local_pos.y))
+			uv2.set_facing_yaw(sim_yaw)
 			uv2.set_posture(local_posture)
+			_sync_unit_held_weapon(your_id)
 	if grid != null:
 		grid.set_highlight(local_pos if local_pos != _turn_start_pos else Vector2i(-1, -1))
 	_clear_hover_path()

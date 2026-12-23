@@ -35,6 +35,10 @@ var _focus := Vector3.ZERO
 var _rmb_armed := false
 var _rmb_dragged := false
 var _rmb_press_screen := Vector2.ZERO
+## C toggles a close camera on the local unit so weapon hold fills about half the screen.
+var _inspect_unit := false
+var _inspect_saved_focus := Vector3.ZERO
+const INSPECT_SCREEN_FRAC := 0.5
 ## Battle-only 3D environment (charcoal void). Detached outside battle.
 var _battle_world_env: WorldEnvironment
 var _battle_environment: Environment
@@ -150,9 +154,8 @@ func _ensure_environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.11, 0.10, 0.09)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	## Wasteland bounce — readable shade without flattening key light.
-	## Tune energy ~0.20–0.32 (higher = flatter umbra).
-	env.ambient_light_color = Color(0.70, 0.60, 0.48)
+	## Cool-neutral air in shade. Tune energy ~0.22–0.30 (higher = flatter umbra).
+	env.ambient_light_color = Color(0.55, 0.63, 0.74)
 	env.ambient_light_energy = 0.26
 	env.fog_enabled = false
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -169,12 +172,12 @@ func _ensure_environment() -> void:
 	_battle_world_env.environment = null
 	if has_node("DirectionalLight3D"):
 		var sun: DirectionalLight3D = $DirectionalLight3D
-		## Dust-warm key. Tune energy ~1.0–1.25 (higher = harder glare).
-		sun.light_color = Color(1.0, 0.91, 0.74)
-		sun.light_energy = 1.12
+		## Warm key, closer to neutral. Tune energy ~0.95–1.10.
+		sun.light_color = Color(1.0, 0.95, 0.88)
+		sun.light_energy = 1.05
 		sun.shadow_enabled = true
 		sun.shadow_opacity = 1.0
-		sun.shadow_blur = 2.0
+		sun.shadow_blur = 1.0
 		sun.shadow_bias = 0.03
 		sun.shadow_normal_bias = 1.5
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -190,8 +193,8 @@ func _ensure_battle_fill_light() -> void:
 		fill.name = "FillLight3D"
 		add_child(fill)
 	fill.rotation_degrees = Vector3(-25, -130, 0)
-	## Tune energy ~0.15–0.28.
-	fill.light_color = Color(0.82, 0.72, 0.58)
+	## Cool sky from the opposite side. Tune energy ~0.22–0.32.
+	fill.light_color = Color(0.62, 0.74, 0.90)
 	fill.light_energy = 0.22
 	fill.shadow_enabled = false
 	var rim := get_node_or_null("RimLight3D") as DirectionalLight3D
@@ -200,8 +203,8 @@ func _ensure_battle_fill_light() -> void:
 		rim.name = "RimLight3D"
 		add_child(rim)
 	rim.rotation_degrees = Vector3(-10, 160, 0)
-	## Tune energy ~0.08–0.18 (higher = brighter edge rim).
-	rim.light_color = Color(0.96, 0.92, 0.86)
+	## Light cool rim on helmet and shoulders. Tune energy ~0.12–0.18.
+	rim.light_color = Color(0.88, 0.93, 1.0)
 	rim.light_energy = 0.12
 	rim.shadow_enabled = false
 
@@ -257,6 +260,7 @@ func _on_cancel_match() -> void:
 
 
 func _on_battle_started() -> void:
+	_inspect_unit = false
 	_set_battle_view_active(true)
 	_fit_camera_to_map()
 	ui.show_battle()
@@ -279,6 +283,9 @@ func _on_battle_started() -> void:
 
 func _on_viewport_size_changed() -> void:
 	if not world.visible or not battle.in_battle:
+		return
+	if _inspect_unit:
+		_apply_unit_inspect_camera()
 		return
 	_refresh_ortho_zoom_limits()
 	battle_camera.size = ORTHO_SIZE_FIXED
@@ -347,6 +354,9 @@ func _apply_camera_from_focus() -> void:
 func _process(delta: float) -> void:
 	if not world.visible or not battle.in_battle:
 		return
+	if _inspect_unit:
+		_apply_unit_inspect_camera()
+		return
 	var dir := Vector2.ZERO
 	if Input.is_action_pressed("ui_left") or Input.is_key_pressed(KEY_A):
 		dir.x -= 1.0
@@ -364,6 +374,14 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not world.visible or not battle.in_battle:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_C:
+		if ui.chat_edit != null and ui.chat_edit.has_focus():
+			return
+		_toggle_unit_inspect()
+		get_viewport().set_input_as_handled()
+		return
+	if _inspect_unit:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -445,6 +463,60 @@ func _pan_focus(delta_xz: Vector2) -> void:
 func _zoom(factor: float) -> void:
 	battle_camera.size = clampf(battle_camera.size * factor, _ortho_size_min, _ortho_size_max)
 	_clamp_focus()
+	_apply_camera_from_focus()
+
+
+func _toggle_unit_inspect() -> void:
+	if _inspect_unit:
+		_inspect_unit = false
+		_focus = _inspect_saved_focus
+		battle_camera.size = ORTHO_SIZE_FIXED
+		_clamp_focus()
+		_apply_camera_from_focus()
+		return
+	_inspect_saved_focus = _focus
+	_inspect_unit = true
+	_apply_unit_inspect_camera()
+
+
+func _local_inspect_unit() -> ZZUnitView:
+	if battle == null or battle.your_id == "":
+		return null
+	var uv: ZZUnitView = battle.unit_nodes.get(battle.your_id)
+	if uv == null or not is_instance_valid(uv):
+		return null
+	return uv
+
+
+func _apply_unit_inspect_camera() -> void:
+	var uv := _local_inspect_unit()
+	if uv == null or battle_camera == null:
+		return
+	var feet := uv.global_position
+	var head := feet + Vector3(0.0, ZZUnitView.CAPSULE_HEIGHT, 0.0)
+	var mid := feet.lerp(head, 0.5)
+	_focus = mid
+	## Start from a size near half-screen, then correct from the projected body height.
+	battle_camera.size = ZZUnitView.CAPSULE_HEIGHT / INSPECT_SCREEN_FRAC
+	_apply_camera_from_focus()
+	var vp := get_viewport().get_visible_rect().size
+	if vp.y < 1.0:
+		return
+	var feet_s := battle_camera.unproject_position(feet)
+	var head_s := battle_camera.unproject_position(head)
+	var body_px := absf(feet_s.y - head_s.y)
+	var want_px := vp.y * INSPECT_SCREEN_FRAC
+	if body_px > 1.0 and want_px > 1.0:
+		battle_camera.size *= body_px / want_px
+		_apply_camera_from_focus()
+	var mid_s := battle_camera.unproject_position(mid)
+	var center := get_viewport().get_visible_rect().get_center()
+	var delta := mid_s - center
+	var right := battle_camera.global_transform.basis.x
+	var up := battle_camera.global_transform.basis.y
+	var scale := battle_camera.size / vp.y
+	_focus += right * delta.x * scale
+	_focus -= up * delta.y * scale
 	_apply_camera_from_focus()
 
 
@@ -641,6 +713,12 @@ func _refresh_consumable_btns() -> void:
 
 
 func _on_battle_ended(winner_id: String) -> void:
+	if _inspect_unit:
+		_inspect_unit = false
+		_focus = _inspect_saved_focus
+		battle_camera.size = ORTHO_SIZE_FIXED
+		_clamp_focus()
+		_apply_camera_from_focus()
 	_panning = false
 	_rmb_armed = false
 	_rmb_dragged = false
@@ -651,6 +729,7 @@ func _on_battle_ended(winner_id: String) -> void:
 
 
 func _on_return_to_lobby() -> void:
+	_inspect_unit = false
 	_set_battle_view_active(false)
 	battle.clear_battle_visuals()
 	ui.set_find_enabled(false)

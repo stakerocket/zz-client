@@ -7,12 +7,13 @@ class_name ZZGridView
 static var GRID_COLS := 0
 static var GRID_ROWS := 0
 const HEX_SIZE := 0.5 # center → vertex; flat-to-flat ≈ √3 m, vertex-to-vertex = 1 m
-const HEX_THICK := 0.08 # only for unit/path pads (no full-map grid)
-const GROUND_TEX_PATH := "res://assets/maps/bg.jpg"
+## Ground contact. DirtBed is y=0; units stand on that plane.
+const HEX_THICK := 0.0
+const GROUND_TEX_PATH := "res://assets/maps/backgrounds/gas_station.jpg"
 ## Props: block/block_wall 2×1 (wall = 2 stacked), car 5×2. Scale from mesh AABB.
 ## car long=X; block long=Z.
-const HALF_BLOCK_SCENE := preload("res://assets/maps/block.glb")
-const HALF_CAR_SCENE := preload("res://assets/maps/car.glb")
+const HALF_BLOCK_SCENE := preload("res://assets/maps/objects/block/block.glb")
+const HALF_CAR_SCENE := preload("res://assets/maps/objects/car/car.glb")
 
 signal tile_clicked(grid_pos: Vector2i)
 signal tile_hovered(grid_pos: Vector2i)
@@ -59,11 +60,12 @@ var unit_cell_pick: Callable
 func _ready() -> void:
 	_build_materials()
 	## 0.95 leaves a thin seam between washes (1.0 = flush, 1.01 killed gaps).
-	## Wash Y must clear DirtBed (y=0) enough for ortho depth — 0.02 Z-fought → shattered hexes.
+	## Path, hover, range and block washes sit just above the dirt, same as the unit ring.
 	const HEX_OVERLAY_R := HEX_SIZE * 0.95
 	const HEX_OUTLINE_R := HEX_SIZE * 0.94
-	_hex_wash_mesh = _make_hex_top(HEX_OVERLAY_R, 0.07)
-	_hex_outline_mesh = _make_hex_outline_mesh(HEX_OUTLINE_R, 0.075)
+	_hex_wash_mesh = _make_hex_top(HEX_OVERLAY_R, 0.02)
+	## Ring stays on the dirt. Units now stand at y=0, so a raised ring cuts through the boots.
+	_hex_outline_mesh = _make_hex_outline_mesh(HEX_OUTLINE_R, 0.02)
 	_ground = MeshInstance3D.new()
 	_ground.name = "DirtBed"
 	_ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -97,7 +99,7 @@ func grid_to_world(col: int, row: int) -> Vector3:
 	## Flat-top odd-q: odd columns shoved down (+Z).
 	var x := HEX_SIZE * 1.5 * float(col)
 	var z := HEX_SIZE * sqrt(3.0) * (float(row) + 0.5 * float(col & 1))
-	# Units / props sit on the slab top.
+	# Units stand on the dirt plane.
 	return Vector3(x, HEX_THICK, z)
 
 
@@ -440,6 +442,34 @@ func wall_kind(x: int, y: int) -> String:
 	return str(_walls.get(ZZLos.wall_key(x, y), ""))
 
 
+func obstacle_impact_color(x: int, y: int) -> Color:
+	## Representative albedo of the prop on this hex, for impact chips.
+	var sample := grid_to_world(x, y) + Vector3(0.0, 0.7, 0.0)
+	var best: MeshInstance3D = null
+	var best_d := INF
+	for item in _wall_mesh_cache:
+		if not is_instance_valid(item):
+			continue
+		var mi := item as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.mesh == _hex_wash_mesh:
+			continue
+		var ab: AABB = mi.global_transform * mi.mesh.get_aabb()
+		var grown := ab.grow(0.2)
+		var d := sample.distance_to(ab.get_center())
+		if grown.has_point(sample):
+			d *= 0.25
+		elif not _xz_overlaps_cell(ab, sample):
+			continue
+		if d < best_d:
+			best_d = d
+			best = mi
+	if best != null:
+		var sampled := _mesh_albedo_color(best)
+		if sampled.a > 0.0:
+			return sampled
+	return _fallback_obstacle_color(wall_kind(x, y))
+
+
 func walls_dict() -> Dictionary:
 	return _walls
 
@@ -450,7 +480,7 @@ func screen_to_ground(screen_pos: Vector2) -> Vector3:
 		return Vector3.ZERO
 	var from := cam.project_ray_origin(screen_pos)
 	var dir := cam.project_ray_normal(screen_pos)
-	# Intersect slab top plane so picking matches unit feet.
+	# Intersect the dirt plane so picking matches unit feet.
 	var plane_y := HEX_THICK
 	if absf(dir.y) < 0.0001:
 		return Vector3(from.x, plane_y, from.z)
@@ -619,7 +649,7 @@ func _rebuild_unit_outlines() -> void:
 
 
 func _spawn_unit_pad(pc: Vector2i, outline_mat: StandardMaterial3D) -> void:
-	# Outline only — same cell center/Y as wash (no raised offset → no pitch parallax).
+	# Outline only — ring mesh sits just above the dirt so boots occlude it.
 	var ring := MeshInstance3D.new()
 	ring.mesh = _hex_outline_mesh
 	ring.material_override = outline_mat
@@ -1147,6 +1177,67 @@ func _enable_mesh_shadows(node: Node) -> void:
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for c in node.get_children():
 		_enable_mesh_shadows(c)
+
+
+func _xz_overlaps_cell(ab: AABB, sample: Vector3) -> bool:
+	return _xz_in_aabb(ab, sample, HEX_SIZE * 0.85)
+
+
+func _fallback_obstacle_color(kind: String) -> Color:
+	match kind:
+		"car":
+			return Color(0.48, 0.26, 0.16)
+		"window":
+			return Color(0.62, 0.61, 0.58)
+		_:
+			return Color(0.58, 0.57, 0.54)
+
+
+func _mesh_albedo_color(mi: MeshInstance3D) -> Color:
+	var mat: Material = mi.material_override
+	if mat == null and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+		mat = mi.get_active_material(0)
+	var std := mat as StandardMaterial3D
+	if std == null:
+		return Color(0, 0, 0, 0)
+	var tint := std.albedo_color
+	if std.albedo_texture != null:
+		var avg := _texture_average_color(std.albedo_texture)
+		tint = Color(tint.r * avg.r, tint.g * avg.g, tint.b * avg.b, 1.0)
+	tint.a = 1.0
+	return tint
+
+
+func _texture_average_color(tex: Texture2D) -> Color:
+	var img := tex.get_image()
+	if img == null:
+		return Color.WHITE
+	if img.is_compressed():
+		var err := img.decompress()
+		if err != OK:
+			return Color.WHITE
+	var w := img.get_width()
+	var h := img.get_height()
+	if w <= 0 or h <= 0:
+		return Color.WHITE
+	var step_x := maxi(1, w / 24)
+	var step_y := maxi(1, h / 24)
+	var sum := Color(0, 0, 0, 0)
+	var n := 0
+	var y := 0
+	while y < h:
+		var x := 0
+		while x < w:
+			var c := img.get_pixel(x, y)
+			## Skip transparent texels and black UV padding so chips keep the prop hue.
+			if c.a >= 0.2 and (c.r + c.g + c.b) >= 0.12:
+				sum += c
+				n += 1
+			x += step_x
+		y += step_y
+	if n <= 0:
+		return Color.WHITE
+	return Color(sum.r / float(n), sum.g / float(n), sum.b / float(n), 1.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:

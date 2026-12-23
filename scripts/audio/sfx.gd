@@ -63,14 +63,8 @@ func play_shoot(weapon_id: String = "", _act_type: String = "shoot") -> void:
 
 
 func play_walk() -> void:
-	# Dedicated player so footsteps aren't stolen by combat one-shots.
-	var stream: AudioStream = _streams.get("walk") as AudioStream
-	if stream == null or _walk_player == null:
-		return
-	_walk_player.stream = stream
-	_walk_player.volume_db = -5.0
-	_walk_player.pitch_scale = randf_range(0.90, 1.12)
-	_walk_player.play()
+	## Footsteps off until a replacement clip is ready.
+	return
 
 
 func play_hit_wall() -> void:
