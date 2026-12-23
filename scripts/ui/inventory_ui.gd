@@ -47,6 +47,10 @@ const PREVIEW_COL_W := QUICK_COUNT * QUICK_SLOT.x + float(QUICK_COUNT - 1) * QUI
 ## Fixed bag + locker cell size (same visual slot in both grids).
 const CELL_FIXED := 50
 const LOCKER_CELL := CELL_FIXED
+## Sandbox inventory is drawn larger than the lobby panel.
+const SANDBOX_SCALE := 1.5
+## Same inset as the sandbox action buttons, so the left edges line up.
+const SANDBOX_LEFT := 8.0
 ## Cool steel palette (STALKER-like) — no warm brown chrome.
 const COL_LABEL := Color(0.78, 0.80, 0.84)
 const COL_TITLE := Color(0.90, 0.91, 0.93)
@@ -83,6 +87,12 @@ var _carry: float = 50.0
 var _overweight: bool = false
 
 var _shell: Control
+## Plain holder so sandbox scale is not reset by CenterContainer.
+var _sandbox_holder: Control
+## Canvas Y of the sandbox preview top. Inventory shell is pinned to it.
+var _sandbox_top: float = -1.0
+## Left edge of the sandbox column, shared with the action buttons.
+var sandbox_split: float = 0.46
 var _dim: ColorRect
 var _close_btn: Button
 var _left_col: VBoxContainer
@@ -113,6 +123,9 @@ var _locker_col: VBoxContainer
 var _locker_grid: GridContainer
 var _locker_panel: PanelContainer
 var _body: HBoxContainer
+var _center: CenterContainer
+## Offline sandbox: ignore level/stat reqs and keep the panel on the right.
+var sandbox_local: bool = false
 
 
 func _ready() -> void:
@@ -140,15 +153,105 @@ func open_for(nick: String, locker_enabled: bool = true) -> void:
 	if _preview_vp != null:
 		for c in _preview_vp.get_children():
 			c.queue_free()
-	_ensure_preview()
-	_reset_preview_yaw()
+	if sandbox_local:
+		_apply_sandbox_chrome()
+	else:
+		_ensure_preview()
+		_reset_preview_yaw()
 	_refresh()
 	## Grid size depends on bag panel layout — rebuild next frame.
 	call_deferred("_fit_shell_to_left")
 	call_deferred("_refresh_grid")
 	## Second pass after shell/bag sizes settle — cells fill without bottom void.
 	call_deferred("_refresh_grid")
-	call_deferred("_bind_preview_texture")
+	if not sandbox_local:
+		call_deferred("_bind_preview_texture")
+
+
+func _apply_sandbox_chrome() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _dim != null:
+		_dim.visible = false
+		_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _preview_panel != null:
+		_preview_panel.visible = false
+	if _preview_vp != null:
+		_preview_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _center != null:
+		_center.visible = false
+	_ensure_sandbox_holder()
+	if _close_btn != null:
+		_close_btn.visible = false
+	_pin_sandbox_shell()
+
+
+func _ensure_sandbox_holder() -> void:
+	if _sandbox_holder != null or _shell == null:
+		return
+	_sandbox_holder = Control.new()
+	_sandbox_holder.name = "SandboxShellHolder"
+	_sandbox_holder.mouse_filter = Control.MOUSE_FILTER_STOP
+	_sandbox_holder.pivot_offset = Vector2.ZERO
+	add_child(_sandbox_holder)
+	_shell.reparent(_sandbox_holder)
+	_shell.position = Vector2.ZERO
+	_shell.scale = Vector2.ONE
+
+
+func align_sandbox_top(top_y: float) -> void:
+	_sandbox_top = top_y
+	_pin_sandbox_shell()
+
+
+func sandbox_shell_bottom() -> float:
+	if _sandbox_holder == null:
+		return 0.0
+	var h := _sandbox_holder.size.y
+	if h < 8.0:
+		return 0.0
+	return _sandbox_holder.position.y + h
+
+
+func sandbox_shell_width() -> float:
+	if _shell == null:
+		return 0.0
+	return maxf(_shell.custom_minimum_size.x, _shell.size.x) * SANDBOX_SCALE
+
+
+func _pin_sandbox_shell() -> void:
+	if not sandbox_local or _shell == null:
+		return
+	_ensure_sandbox_holder()
+	if _sandbox_holder == null or _sandbox_top <= 0.0:
+		return
+	var h := maxf(_shell.custom_minimum_size.y, _shell.size.y)
+	var w := maxf(_shell.custom_minimum_size.x, _shell.size.x)
+	if h < 8.0 or w < 8.0:
+		return
+	## Top matches the preview. Left edge matches the action buttons.
+	## Shell scale grows the panel down and right from that corner.
+	_sandbox_holder.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_sandbox_holder.scale = Vector2.ONE
+	var left := size.x * sandbox_split + SANDBOX_LEFT
+	_sandbox_holder.position = Vector2(left, _sandbox_top)
+	_sandbox_holder.size = Vector2(w, h) * SANDBOX_SCALE
+	_shell.pivot_offset = Vector2.ZERO
+	_shell.scale = Vector2(SANDBOX_SCALE, SANDBOX_SCALE)
+	_shell.position = Vector2.ZERO
+	_shell.size = Vector2(w, h)
+
+
+func _catalog_weight() -> float:
+	var total := 0.0
+	for s in _inventory:
+		if typeof(s) != TYPE_DICTIONARY:
+			continue
+		var id := str(s.get("item_id", ""))
+		var qty := int(s.get("qty", 0))
+		if id == "" or qty <= 0:
+			continue
+		total += float(ZZLos.item_def(id).get("weight", 0.0)) * float(qty)
+	return total
 
 
 func set_locker_enabled(enabled: bool) -> void:
@@ -201,10 +304,11 @@ func _build() -> void:
 	)
 	add_child(_dim)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(center)
+	_center = CenterContainer.new()
+	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_center)
+	var center := _center
 
 	## Plain Control so close-button anchors work (PanelContainer overrides children).
 	_shell = Control.new()
@@ -795,6 +899,11 @@ func _fit_shell_to_left() -> void:
 	w = minf(w, SHELL_W)
 	_shell.custom_minimum_size = Vector2(w, h)
 	_shell.size = Vector2(w, h)
+	_pin_sandbox_shell()
+	if sandbox_local:
+		var host := get_parent()
+		if host != null and host.has_method("fit_sandbox_column"):
+			host.call_deferred("fit_sandbox_column")
 
 
 func _apply_bag_fixed_size() -> void:
@@ -908,6 +1017,8 @@ func _refresh() -> void:
 	_refresh_slots()
 	_refresh_grid()
 	_refresh_locker()
+	if sandbox_local:
+		_weight = _catalog_weight()
 	if _weight_label != null:
 		var carry := maxf(1.0, _carry)
 		var frac := _weight / carry
@@ -1130,6 +1241,11 @@ func _refresh_grid() -> void:
 		shell_w = minf(shell_w, SHELL_W)
 		_shell.custom_minimum_size.x = shell_w
 		_shell.size.x = shell_w
+		_pin_sandbox_shell()
+		if sandbox_local:
+			var host := get_parent()
+			if host != null and host.has_method("fit_sandbox_column"):
+				host.call_deferred("fit_sandbox_column")
 
 	for i in range(need):
 		## Plain Control so qty badge anchors work.
@@ -1372,9 +1488,9 @@ func can_drop_on_slot(slot_name: String, data: Dictionary) -> bool:
 	var t := _item_type(item_id)
 	match slot_name:
 		"primary", "secondary":
-			return t == "weapon" and _meets_item_reqs(item_id)
+			return t == "weapon" and (sandbox_local or _meets_item_reqs(item_id))
 		"armor":
-			return t == "armor" and _meets_item_reqs(item_id)
+			return t == "armor" and (sandbox_local or _meets_item_reqs(item_id))
 		_:
 			if _is_quick_slot(slot_name):
 				## Battle hotbar: consumables / ammo (not weapons or armor).

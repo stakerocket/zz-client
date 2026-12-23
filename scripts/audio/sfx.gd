@@ -6,8 +6,8 @@ class_name ZZSfx
 const _FILES := {
 	"shoot": "res://assets/sfx/weapon/shoot.wav",
 	"shoot_ak47": "res://assets/sfx/weapon/ak47_shot.wav",
-	"shoot_revolver": "res://assets/sfx/weapon/revolver_shot.wav",
-	"shoot_glock": "res://assets/sfx/weapon/glock_shot.wav",
+	"shoot_revolver_38": "res://assets/sfx/weapon/revolver_38_shot.wav",
+	"shoot_glock17": "res://assets/sfx/weapon/glock17_shot.wav",
 	"shoot_sawed_off": "res://assets/sfx/weapon/sawed_off_shot.wav",
 	"shoot_saiga12": "res://assets/sfx/weapon/saiga12_shot.wav",
 	"shoot_uzi": "res://assets/sfx/weapon/uzi_shot.wav",
@@ -41,11 +41,11 @@ func _ready() -> void:
 
 
 func play_shoot(weapon_id: String = "", _act_type: String = "shoot") -> void:
-	if weapon_id == "glock17" and _streams.has("shoot_glock"):
-		play("shoot_glock", -0.5, randf_range(0.98, 1.02))
+	if weapon_id == "glock17" and _streams.has("shoot_glock17"):
+		play("shoot_glock17", -0.5, randf_range(0.98, 1.02))
 		return
-	if weapon_id == "revolver_38" and _streams.has("shoot_revolver"):
-		play("shoot_revolver", -0.5, randf_range(0.98, 1.02))
+	if weapon_id == "revolver_38" and _streams.has("shoot_revolver_38"):
+		play("shoot_revolver_38", -0.5, randf_range(0.98, 1.02))
 		return
 	if weapon_id == "sawed_off" and _streams.has("shoot_sawed_off"):
 		play("shoot_sawed_off", -0.5, randf_range(0.98, 1.02))

@@ -3,12 +3,12 @@
 importer="wav"
 type="AudioStreamWAV"
 uid="uid://ch8o77e4r8784"
-path="res://.godot/imported/revolver_shot.wav-2d56c41156c2c938eb3ddeb0f0641681.sample"
+path="res://.godot/imported/revolver_38_shot.wav-e27aeafc9db9665826ad378483ed993f.sample"
 
 [deps]
 
-source_file="res://assets/sfx/weapon/revolver_shot.wav"
-dest_files=["res://.godot/imported/revolver_shot.wav-2d56c41156c2c938eb3ddeb0f0641681.sample"]
+source_file="res://assets/sfx/weapon/revolver_38_shot.wav"
+dest_files=["res://.godot/imported/revolver_38_shot.wav-e27aeafc9db9665826ad378483ed993f.sample"]
 
 [params]
 

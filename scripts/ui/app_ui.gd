@@ -21,6 +21,8 @@ signal inventory_withdraw_requested(item_id: String, qty: int)
 signal inventory_deposit_requested(item_id: String, qty: int)
 signal set_level_requested(level: int)
 signal spend_stat_requested(stat: String, delta: int)
+signal sandbox_pressed
+signal sandbox_closed
 
 const TAB_LOBBY := 0
 const TAB_BATTLE := 1
@@ -73,6 +75,7 @@ const ACTION_DIM := Color(1, 1, 1, 0.45)
 
 @onready var nick_edit: LineEdit = $LoginScreen/Center/Panel/Margin/InnerCenter/VBox/NickEdit
 @onready var continue_btn: Button = $LoginScreen/Center/Panel/Margin/InnerCenter/VBox/ContinueBtn
+@onready var sandbox_btn: Button = $LoginScreen/Center/Panel/Margin/InnerCenter/VBox/SandboxBtn
 @onready var login_error: Label = $LoginScreen/Center/Panel/Margin/InnerCenter/VBox/ErrorLabel
 
 @onready var lobby_nick: Label = $LobbyScreen/PlayerCard/VBox/CardTitle
@@ -90,6 +93,7 @@ const ACTION_DIM := Color(1, 1, 1, 0.45)
 @onready var find_btn: Button = $LobbyScreen/FindCenter/FindBtn
 
 var inventory_ui: ZZInventoryUI
+var sandbox_ui: ZZSandboxUI
 var _lobby_level_opt: OptionButton
 var _lobby_unspent: Label
 var _lobby_profile: Dictionary = {}
@@ -141,6 +145,8 @@ var _fire_mode_hint: String = "Одиночный"
 func _ready() -> void:
 	continue_btn.pressed.connect(_on_continue)
 	nick_edit.text_submitted.connect(func(_t): _on_continue())
+	if sandbox_btn != null:
+		sandbox_btn.pressed.connect(_on_sandbox_btn)
 	find_btn.pressed.connect(_on_find_btn_pressed)
 	_setup_lobby_profile_controls()
 	if inventory_btn != null:
@@ -278,6 +284,42 @@ func hide_inventory() -> void:
 		inventory_ui.close()
 
 
+func _ensure_sandbox_ui() -> void:
+	if sandbox_ui != null:
+		return
+	sandbox_ui = ZZSandboxUI.new()
+	sandbox_ui.name = "SandboxScreen"
+	add_child(sandbox_ui)
+	sandbox_ui.closed.connect(func():
+		sandbox_closed.emit()
+		show_login(false)
+	)
+
+
+func _on_sandbox_btn() -> void:
+	sandbox_pressed.emit()
+	show_sandbox()
+
+
+func show_sandbox() -> void:
+	_ensure_sandbox_ui()
+	login_screen.visible = false
+	lobby_screen.visible = false
+	battle_hud.visible = false
+	hide_enemy_dossier()
+	hide_inventory()
+	_set_social_visible(false)
+	_in_battle_ui = false
+	sandbox_ui.open()
+
+
+func hide_sandbox() -> void:
+	if sandbox_ui != null and sandbox_ui.visible:
+		sandbox_ui.visible = false
+		if sandbox_ui.inventory_ui != null:
+			sandbox_ui.inventory_ui.visible = false
+
+
 func _make_chat_tabs_transparent() -> void:
 	if chat_tabs == null:
 		return
@@ -329,6 +371,7 @@ func show_login(clear_error: bool = true) -> void:
 	login_screen.visible = true
 	lobby_screen.visible = false
 	battle_hud.visible = false
+	hide_sandbox()
 	hide_enemy_dossier()
 	hide_inventory()
 	_set_social_visible(false)
@@ -356,6 +399,7 @@ func show_lobby() -> void:
 	login_screen.visible = false
 	lobby_screen.visible = true
 	battle_hud.visible = false
+	hide_sandbox()
 	result_overlay.visible = false
 	hide_enemy_dossier()
 	hide_inventory()
@@ -1092,7 +1136,7 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 	var icon: TextureRect = btn.get_node_or_null("RifleIcon")
 	var reload_row: HBoxContainer = btn.get_node_or_null("ReloadRow")
 	var tip := _wire_tip_host(btn)
-	## Empty primary/secondary: clear icon/AP/ammo — never fake kar98/glock.
+	## Empty primary/secondary: clear icon/AP/ammo — never fake a catalog weapon.
 	if w.is_empty():
 		if shot_lbl != null:
 			shot_lbl.text = ""

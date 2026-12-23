@@ -591,7 +591,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Panel" type="PanelContainer" parent="UI/LoginScreen/Center"]
-custom_minimum_size = Vector2(400, 240)
+custom_minimum_size = Vector2(400, 300)
 layout_mode = 2
 
 [node name="Margin" type="MarginContainer" parent="UI/LoginScreen/Center/Panel"]
@@ -636,6 +636,19 @@ theme_override_styles/hover = SubResource("StyleLoginBtnHover")
 theme_override_styles/pressed = SubResource("StyleLoginBtnPressed")
 theme_override_styles/focus = SubResource("StyleLoginBtnHover")
 text = "Войти в лобби"
+
+[node name="SandboxBtn" type="Button" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
+theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
+theme_override_colors/font_pressed_color = Color(0.9, 0.84, 0.72, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleLoginBtnNormal")
+theme_override_styles/hover = SubResource("StyleLoginBtnHover")
+theme_override_styles/pressed = SubResource("StyleLoginBtnPressed")
+theme_override_styles/focus = SubResource("StyleLoginBtnHover")
+text = "Просмотр персонажа"
 
 [node name="ErrorLabel" type="Label" parent="UI/LoginScreen/Center/Panel/Margin/InnerCenter/VBox"]
 layout_mode = 2

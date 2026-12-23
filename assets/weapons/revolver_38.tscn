@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/revolver_38.glb" id="1_glb"]
+
+[node name="revolver_38" instance=ExtResource("1_glb")]
+
+[node name="Grip" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.163571, 0.135, 0.057431)

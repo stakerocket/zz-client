@@ -958,7 +958,7 @@ func _apply_local_weapon(pd: Dictionary) -> void:
 				continue
 			local_weapons.append((item as Dictionary).duplicate())
 	var w: Variant = pd.get("weapon")
-	## Legacy single `weapon` only if it has a real id — never invent a HUD kar98.
+	## Legacy single `weapon` only if it has a real id — never invent a HUD weapon.
 	if local_weapons.is_empty() and typeof(w) == TYPE_DICTIONARY and str(w.get("id", "")) != "":
 		local_weapons.append((w as Dictionary).duplicate())
 	local_active_weapon_idx = clampi(int(pd.get("active_weapon_idx", 0)), 0, maxi(0, local_weapons.size() - 1))
@@ -2582,8 +2582,6 @@ func _emit_history() -> void:
 					var wid := str(local_weapons[widx].get("id", ""))
 					if wid == "glock17":
 						wname = "пистолет"
-					elif wid == "kar98":
-						wname = "винтовка"
 					elif wid != "":
 						var def := ZZLos.item_def(wid)
 						wname = str(def.get("name", wid))

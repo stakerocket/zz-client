@@ -4,12 +4,12 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://d4fkkew7p24wv"
-path="res://.godot/imported/glock.glb-2d327a7e202e509166aa72049ae57752.scn"
+path="res://.godot/imported/glock17.glb-d08a42a5a1212fe7c6d8bef0bbc4f626.scn"
 
 [deps]
 
-source_file="res://assets/weapons/glock.glb"
-dest_files=["res://.godot/imported/glock.glb-2d327a7e202e509166aa72049ae57752.scn"]
+source_file="res://assets/weapons/glock17.glb"
+dest_files=["res://.godot/imported/glock17.glb-d08a42a5a1212fe7c6d8bef0bbc4f626.scn"]
 
 [params]
 

@@ -1,0 +1,255 @@
+{
+  "items": [
+    {
+      "id": "knife",
+      "type": "weapon",
+      "name": "Нож",
+      "weight": 0.4,
+      "params": {
+        "melee": true,
+        "min_level": 1,
+        "range": 1,
+        "shoot_ap": 3,
+        "damage_min": 10,
+        "damage_max": 14,
+        "accuracy": 0.4,
+        "mag_size": 0,
+        "reload_ap": 0
+      }
+    },
+    {
+      "id": "revolver_38",
+      "type": "weapon",
+      "name": "Револьвер",
+      "weight": 0.9,
+      "params": {
+        "caliber": ".38",
+        "min_level": 1,
+        "range": 5,
+        "shoot_ap": 4,
+        "damage_min": 6,
+        "damage_max": 10,
+        "accuracy": 0.15,
+        "mag_size": 6,
+        "reload_ap": 5
+      }
+    },
+    {
+      "id": "glock17",
+      "type": "weapon",
+      "name": "Glock 17",
+      "weight": 0.9,
+      "params": {
+        "caliber": "9mm",
+        "min_level": 2,
+        "req_agility": 6,
+        "range": 8,
+        "shoot_ap": 3,
+        "damage_min": 8,
+        "damage_max": 14,
+        "accuracy": 0.25,
+        "mag_size": 17,
+        "reload_ap": 4
+      }
+    },
+    {
+      "id": "uzi",
+      "type": "weapon",
+      "name": "Узи",
+      "weight": 2.5,
+      "params": {
+        "caliber": "9mm",
+        "min_level": 3,
+        "req_strength": 6,
+        "req_agility": 6,
+        "range": 9,
+        "shoot_ap": 3,
+        "burst_ap": 4,
+        "burst_size": 3,
+        "damage_min": 9,
+        "damage_max": 14,
+        "accuracy": 0.3,
+        "mag_size": 30,
+        "reload_ap": 4
+      }
+    },
+    {
+      "id": "sawed_off",
+      "type": "weapon",
+      "name": "Обрез",
+      "weight": 2.0,
+      "params": {
+        "caliber": "12mm",
+        "ammo_ids": ["ammo_12mm_buck"],
+        "min_level": 4,
+        "req_strength": 8,
+        "range": 4,
+        "shoot_ap": 3,
+        "duplet_ap": 5,
+        "damage_min": 16,
+        "damage_max": 32,
+        "accuracy": 0.15,
+        "mag_size": 2,
+        "reload_ap": 4
+      }
+    },
+    {
+      "id": "saiga12",
+      "type": "weapon",
+      "name": "Сайга-12",
+      "weight": 4.0,
+      "params": {
+        "caliber": "12mm",
+        "min_level": 5,
+        "req_strength": 9,
+        "req_agility": 7,
+        "range": 7,
+        "shoot_ap": 3,
+        "duplet_ap": 5,
+        "damage_min": 14,
+        "damage_max": 28,
+        "accuracy": 0.25,
+        "mag_size": 8,
+        "reload_ap": 4
+      }
+    },
+    {
+      "id": "ak47",
+      "type": "weapon",
+      "name": "AK-47",
+      "weight": 4.3,
+      "params": {
+        "caliber": "7.62mm",
+        "min_level": 6,
+        "req_strength": 10,
+        "req_agility": 8,
+        "req_accuracy": 6,
+        "range": 14,
+        "shoot_ap": 4,
+        "burst_ap": 6,
+        "burst_size": 4,
+        "damage_min": 24,
+        "damage_max": 30,
+        "accuracy": 0.45,
+        "mag_size": 30,
+        "reload_ap": 5
+      }
+    },
+    {
+      "id": "medkit_small",
+      "type": "medkit",
+      "name": "Аптечка",
+      "weight": 3,
+      "params": {
+        "heal_min": 20,
+        "heal_max": 35,
+        "use_ap": 3
+      }
+    },
+    {
+      "id": "ammo_38",
+      "type": "ammo",
+      "name": "Патрон .38",
+      "weight": 0.015,
+      "params": {
+        "caliber": ".38",
+        "damage": 2
+      }
+    },
+    {
+      "id": "ammo_9mm",
+      "type": "ammo",
+      "name": "Патрон 9мм",
+      "weight": 0.012,
+      "params": {
+        "caliber": "9mm",
+        "damage": 4
+      }
+    },
+    {
+      "id": "ammo_12mm_buck",
+      "type": "ammo",
+      "name": "12мм дробь",
+      "weight": 0.045,
+      "params": {
+        "caliber": "12mm",
+        "damage": 10
+      }
+    },
+    {
+      "id": "ammo_12mm_slug",
+      "type": "ammo",
+      "name": "12мм пуля",
+      "weight": 0.048,
+      "params": {
+        "caliber": "12mm",
+        "damage": 18
+      }
+    },
+    {
+      "id": "ammo_7.62mm",
+      "type": "ammo",
+      "name": "Патрон 7.62мм",
+      "weight": 0.017,
+      "params": {
+        "caliber": "7.62mm",
+        "damage": 8
+      }
+    },
+    {
+      "id": "leather_armor",
+      "type": "armor",
+      "name": "Кожанка",
+      "weight": 2.5,
+      "params": {
+        "min_level": 2,
+        "req_strength": 5,
+        "protection": 2
+      }
+    },
+    {
+      "id": "ballistic_vest",
+      "type": "armor",
+      "name": "Бронежилет",
+      "weight": 5.0,
+      "params": {
+        "min_level": 3,
+        "req_strength": 7,
+        "protection": 5
+      }
+    },
+    {
+      "id": "raider_armor",
+      "type": "armor",
+      "name": "Броня рейдера",
+      "weight": 7.5,
+      "params": {
+        "min_level": 4,
+        "req_strength": 9,
+        "protection": 11
+      }
+    },
+    {
+      "id": "raider_armor_improved",
+      "type": "armor",
+      "name": "Улучшенная броня рейдера",
+      "weight": 10.0,
+      "params": {
+        "min_level": 5,
+        "req_strength": 11,
+        "protection": 18
+      }
+    },
+    {
+      "id": "army_armor",
+      "type": "armor",
+      "name": "Армейская броня",
+      "weight": 13.5,
+      "params": {
+        "min_level": 6,
+        "req_strength": 12,
+        "protection": 24
+      }
+    }
+  ]
+}

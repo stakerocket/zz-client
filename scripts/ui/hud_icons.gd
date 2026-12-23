@@ -106,7 +106,7 @@ static func medkit(sz: int = 64) -> Texture2D:
 
 
 static func rifle(w: int = 120, h: int = 40) -> Texture2D:
-	var mock := ZZInventoryIcons.tex_tight("kar98")
+	var mock := ZZInventoryIcons.tex_tight("ak47")
 	if mock != null:
 		return mock
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)

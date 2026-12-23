@@ -107,6 +107,12 @@ func _ready() -> void:
 	)
 
 	ui.continue_pressed.connect(_on_continue)
+	ui.sandbox_pressed.connect(func():
+		_set_battle_view_active(false)
+	)
+	ui.sandbox_closed.connect(func():
+		_set_battle_view_active(false)
+	)
 	ui.find_match_pressed.connect(_on_find_match)
 	ui.cancel_match_pressed.connect(_on_cancel_match)
 	battle.queue_left.connect(func(): ui.set_searching(false))

@@ -10,32 +10,37 @@ const CAPSULE_HEIGHT := 1.80
 const CAPSULE_RADIUS := 0.30
 const MODEL_SCENE := preload("res://assets/units/rider/rider.glb")
 const WEAPON_SCENES := {
-	"glock17": preload("res://assets/weapons/glock.glb"),
-	"revolver_38": preload("res://assets/weapons/revolver_38.glb"),
-	"uzi": preload("res://assets/weapons/uzi.glb"),
-	"ak47": preload("res://assets/weapons/ak47.glb"),
-	"saiga12": preload("res://assets/weapons/saiga12.glb"),
-	"sawed_off": preload("res://assets/weapons/sawed_off.glb"),
+	"glock17": preload("res://assets/weapons/glock17.tscn"),
+	"revolver_38": preload("res://assets/weapons/revolver_38.tscn"),
+	"uzi": preload("res://assets/weapons/uzi.tscn"),
+	"ak47": preload("res://assets/weapons/ak47.tscn"),
+	"saiga12": preload("res://assets/weapons/saiga12.tscn"),
+	"sawed_off": preload("res://assets/weapons/sawed_off.tscn"),
 }
-## Pistol fits: world scale and grip point in model space. Muzzle is -X, up is +Y.
-const PISTOL_FIT := {
-	"glock17": {"scale": 0.26, "grip": Vector3(0.34, 0.28, 0.0), "ahead": 0.08, "drop": 0.045},
-	"revolver_38": {"scale": 0.28, "grip": Vector3(0.34, 0.17, 0.0), "ahead": 0.08, "drop": 0.045},
-	"uzi": {"scale": 0.44, "grip": Vector3(0.09, 0.36, 0.0), "ahead": 0.08, "drop": 0.045},
-}
-## Two-hand fits: right palm on the grip, left palm on the handguard or forend.
-const RIFLE_FIT := {
-	"ak47": {"grip": Vector3(0.194, 0.119, -0.008), "guard": Vector3(-0.188, 0.246, -0.008)},
-	"saiga12": {"grip": Vector3(0.24, 0.055, 0.0), "guard": Vector3(-0.22, 0.155, 0.0)},
-	"sawed_off": {"grip": Vector3(0.36, 0.08, 0.0), "guard": Vector3(-0.16, 0.20, 0.0)},
+## Pistol hold scale. Grip comes from Marker3D; the mesh sits between the palms.
+const PISTOL_SCALE := {
+	"glock17": 0.26,
+	"revolver_38": 0.28,
+	"uzi": 0.44,
 }
 const RIFLE_SCALE_MIN := 0.42
 const RIFLE_SCALE_MAX := 1.15
+## Sawed-off Grip-to-Guard is much longer than the hands, so the rifle fit
+## shrinks it to RIFLE_SCALE_MIN. Hold scale is set directly.
+const SAWED_OFF_SCALE := 0.54432
+## Mesh length is 1.0, so hold scale equals world length in meters.
+## AK-47 with a fixed stock is 880 mm. Saiga average of 12K/12S/12 is 1038 mm.
+const AK47_SCALE := 0.88
+const SAIGA12_SCALE := 1.038
 const MODEL_SCALE := 1.801
 const MODEL_YAW_OFFSET := 0.0
 const ANIM_IDLE := "idle"
 const ANIM_PISTOL_IDLE := "pistol_idle"
+const ANIM_PISTOL_WALK := "pistol_walk"
+const ANIM_PISTOL_RUN := "pistol_run"
 const ANIM_RIFLE_IDLE := "rifle_idle"
+const ANIM_RIFLE_WALK := "rifle_walk"
+const ANIM_RIFLE_RUN := "rifle_run"
 const ANIM_PISTOL_CROUCH_IDLE := "pistol_crouch_idle"
 const ANIM_RIFLE_CROUCH_IDLE := "rifle_crouch_idle"
 const ANIM_RIFLE_FIRE := "rifle_fire"
@@ -44,6 +49,12 @@ const ANIM_WALK := "walk"
 const ANIM_RUN := "run"
 ## Mixamo walk planted step is slightly faster than hex travel. Slow the clip to match.
 const WALK_ANIM_SPEED := 0.93
+## Rifle walk/run planted steps are slower than hex travel. Speed the clips to match.
+const RIFLE_WALK_ANIM_SPEED := 1.35
+const RIFLE_RUN_ANIM_SPEED := 1.28
+## Pistol walk plants faster than hex travel; pistol run plants slower.
+const PISTOL_WALK_ANIM_SPEED := 0.63
+const PISTOL_RUN_ANIM_SPEED := 1.86
 const ANIM_BLEND := 0.15
 const ANIM_CROUCH_IDLE := "crouch_idle"
 const ANIM_CROUCH_RUN := "crouch_walk"
@@ -90,7 +101,11 @@ var _weapon_attach: BoneAttachment3D
 var _weapon_nodes: Dictionary = {}
 var _anim_idle: String = ""
 var _anim_pistol_idle: String = ""
+var _anim_pistol_walk: String = ""
+var _anim_pistol_run: String = ""
 var _anim_rifle_idle: String = ""
+var _anim_rifle_walk: String = ""
+var _anim_rifle_run: String = ""
 var _anim_pistol_crouch_idle: String = ""
 var _anim_rifle_crouch_idle: String = ""
 var _anim_rifle_fire: String = ""
@@ -190,7 +205,11 @@ func _spawn_model() -> void:
 		_prepare_locomotion_anims()
 		_anim_idle = _resolve_anim(ANIM_IDLE, "idle")
 		_anim_pistol_idle = _resolve_anim_named(ANIM_PISTOL_IDLE)
+		_anim_pistol_walk = _resolve_anim_named(ANIM_PISTOL_WALK)
+		_anim_pistol_run = _resolve_anim_named(ANIM_PISTOL_RUN)
 		_anim_rifle_idle = _resolve_anim_named(ANIM_RIFLE_IDLE)
+		_anim_rifle_walk = _resolve_anim_named(ANIM_RIFLE_WALK)
+		_anim_rifle_run = _resolve_anim_named(ANIM_RIFLE_RUN)
 		_anim_pistol_crouch_idle = _resolve_anim_named(ANIM_PISTOL_CROUCH_IDLE)
 		_anim_rifle_crouch_idle = _resolve_anim_named(ANIM_RIFLE_CROUCH_IDLE)
 		_anim_rifle_fire = _resolve_anim_named(ANIM_RIFLE_FIRE)
@@ -529,11 +548,52 @@ func _update_held_weapon_visual() -> void:
 	if skin == "":
 		return
 	var gun: Node3D = _weapon_nodes[skin]
-	if PISTOL_FIT.has(skin):
-		var fit: Dictionary = PISTOL_FIT[skin]
-		_fit_held_weapon(gun, float(fit["scale"]), fit["grip"], float(fit["ahead"]), float(fit["drop"]))
-	elif RIFLE_FIT.has(skin):
-		_fit_rifle_to_hands(gun, RIFLE_FIT[skin])
+	var grip := _weapon_marker_local(gun, "Grip")
+	if not grip.is_finite():
+		return
+	if PISTOL_SCALE.has(skin):
+		_fit_pistol_between_hands(gun, float(PISTOL_SCALE[skin]), grip)
+	else:
+		_fit_rifle_to_hands(gun, grip, _weapon_marker_local(gun, "Guard"))
+
+
+## Two-hand pistol stance: grip center between the palms, barrel along facing.
+func _fit_pistol_between_hands(gun: Node3D, world_scale: float, grip_marker: Vector3) -> void:
+	if _skeleton == null or gun == null:
+		return
+	_skeleton.force_update_all_bone_transforms()
+	var grip_local := Vector3(grip_marker.x, grip_marker.y, 0.0)
+	var right := _palm_world("Right")
+	var left := _palm_world("Left")
+	if not right.is_finite() or not left.is_finite():
+		_fit_held_weapon(gun, world_scale, grip_local, 0.08, 0.045)
+		return
+	var right_cav := _finger_cavity_world("Right")
+	var left_cav := _finger_cavity_world("Left")
+	if right_cav.is_finite():
+		right = right.lerp(right_cav, 0.85)
+	if left_cav.is_finite():
+		left = left.lerp(left_cav, 0.85)
+	var hold := (right + left) * 0.5
+	var aim := facing_forward_xz()
+	aim.y = 0.0
+	if aim.length_squared() < 0.0001:
+		aim = Vector3(0.0, 0.0, 1.0)
+	else:
+		aim = aim.normalized()
+	var basis := Basis()
+	basis.x = -aim
+	basis.y = Vector3.UP
+	basis.z = basis.x.cross(basis.y)
+	if basis.z.length_squared() < 0.0001:
+		return
+	basis.z = basis.z.normalized()
+	basis.y = basis.z.cross(basis.x).normalized()
+	basis = basis.orthonormalized()
+	gun.global_transform = Transform3D(
+		basis.scaled(Vector3.ONE * world_scale),
+		hold - basis * (grip_local * world_scale)
+	)
 
 
 func _fit_held_weapon(gun: Node3D, world_scale: float, grip_local: Vector3, palm_ahead: float, drop: float) -> void:
@@ -566,28 +626,54 @@ func _fit_held_weapon(gun: Node3D, world_scale: float, grip_local: Vector3, palm
 	)
 
 
+func _weapon_marker_local(gun: Node3D, marker_name: String) -> Vector3:
+	var marker := gun.get_node_or_null(marker_name) as Node3D
+	if marker == null:
+		return Vector3.INF
+	return marker.position
+
+
 ## Right palm on the pistol grip, left palm on the handguard. Scale follows the hand span.
-func _fit_rifle_to_hands(gun: Node3D, fit: Dictionary) -> void:
+func _fit_rifle_to_hands(gun: Node3D, grip: Vector3, guard: Vector3) -> void:
 	if _skeleton == null or gun == null:
 		return
+	if not grip.is_finite() or not guard.is_finite():
+		return
 	_skeleton.force_update_all_bone_transforms()
-	var grip: Vector3 = fit["grip"]
-	var guard: Vector3 = fit["guard"]
 	var right := _palm_world("Right")
 	var left := _palm_world("Left")
 	if not right.is_finite() or not left.is_finite():
 		return
+	var left_cav := _finger_cavity_world("Left")
+	## Sawed-off pistol grip sits in the curled right fingers, not on the back of the palm.
+	if String(gun.name).begins_with("sawed_off"):
+		var right_cav := _finger_cavity_world("Right")
+		if right_cav.is_finite():
+			right = right_cav
+	else:
+		right += Vector3(0.0, 0.020, 0.0)
+	if left_cav.is_finite():
+		left = left.lerp(left_cav, 0.55)
 	var world_dir := left - right
 	var span := world_dir.length()
 	var local_dir := guard - grip
 	var local_span := local_dir.length()
+	## Hands already carry the pose and yaw. Facing only rejects a backwards span.
 	var ahead := world_dir.dot(facing_forward_xz())
-	if span < 0.12 or local_span < 0.01 or ahead < 0.08:
+	if span < 0.12 or local_span < 0.01:
 		_fit_held_weapon(gun, 0.88, grip, 0.02, 0.0)
 		return
+	if ahead < -0.02:
+		world_dir = -world_dir
 	world_dir /= span
 	local_dir /= local_span
 	var scale := clampf(span / local_span, RIFLE_SCALE_MIN, RIFLE_SCALE_MAX)
+	if String(gun.name).begins_with("sawed_off"):
+		scale = SAWED_OFF_SCALE
+	elif String(gun.name).begins_with("ak47"):
+		scale = AK47_SCALE
+	elif String(gun.name).begins_with("saiga12"):
+		scale = SAIGA12_SCALE
 	var basis := _basis_mapping_hold(local_dir, world_dir)
 	if basis.determinant() == 0.0:
 		return
@@ -605,6 +691,19 @@ func _palm_world(side: String) -> Vector3:
 	if not knuckle.is_finite():
 		return wrist
 	return wrist.lerp(knuckle, 0.48)
+
+
+func _finger_cavity_world(side: String) -> Vector3:
+	var acc := Vector3.ZERO
+	var count := 0
+	for leaf in ["HandIndex2", "HandIndex3", "HandMiddle2", "HandMiddle3", "HandRing2", "HandRing3", "HandPinky2", "HandPinky3"]:
+		var p := _bone_world("mixamorig_%s%s" % [side, leaf])
+		if p.is_finite():
+			acc += p
+			count += 1
+	if count == 0:
+		return Vector3.INF
+	return acc / float(count)
 
 
 func _bone_world(bone_name: String) -> Vector3:
@@ -747,8 +846,16 @@ func _move_clip_for_posture() -> String:
 			## Low profile: crouch-run while shifting in cover.
 			return _anim_crouch_run
 		"run":
+			if _weapon_stance == "rifle" and _anim_rifle_run != "":
+				return _anim_rifle_run
+			if _weapon_stance == "pistol" and _anim_pistol_run != "":
+				return _anim_pistol_run
 			return _anim_run
 		_:
+			if _weapon_stance == "rifle" and _anim_rifle_walk != "":
+				return _anim_rifle_walk
+			if _weapon_stance == "pistol" and _anim_pistol_walk != "":
+				return _anim_pistol_walk
 			return _anim_walk
 
 
@@ -775,6 +882,14 @@ func _play_clip(clip: String, blend: float = ANIM_BLEND) -> void:
 	var speed := 1.0
 	if clip == _anim_walk:
 		speed = WALK_ANIM_SPEED
+	elif clip == _anim_rifle_walk:
+		speed = RIFLE_WALK_ANIM_SPEED
+	elif clip == _anim_rifle_run:
+		speed = RIFLE_RUN_ANIM_SPEED
+	elif clip == _anim_pistol_walk:
+		speed = PISTOL_WALK_ANIM_SPEED
+	elif clip == _anim_pistol_run:
+		speed = PISTOL_RUN_ANIM_SPEED
 	elif clip == _anim_crouch_run:
 		speed = CROUCH_WALK_ANIM_SPEED
 	_anim.play(clip, blend, speed)
@@ -839,7 +954,14 @@ func facing_forward_xz() -> Vector3:
 func facing_yaw() -> float:
 	if _model_root == null:
 		return 0.0
-	return _model_root.rotation.y
+	## Sum Y turns up the Node3D chain. Sandbox/inventory rotate a parent pivot,
+	## while battle turns only ModelRoot — both must aim the held weapon.
+	var yaw := 0.0
+	var node: Node = _model_root
+	while node is Node3D:
+		yaw += (node as Node3D).rotation.y
+		node = node.get_parent()
+	return yaw
 
 
 func set_facing_yaw(yaw: float) -> void:
@@ -1148,6 +1270,50 @@ func flash_miss() -> void:
 	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.55, 0.0, 0.18)
 	await tw.finished
 	_clear_overlay()
+
+
+## Sandbox preview: revive the mesh and play idle for the current posture.
+func preview_reset() -> void:
+	_reset_alive_visual()
+	if _ui_root != null:
+		_ui_root.visible = false
+	if _label != null:
+		_label.visible = false
+	if _hp_root != null:
+		_hp_root.visible = false
+
+
+func preview_death_count() -> int:
+	return _death_clips.size()
+
+
+## Sandbox preview: play one death clip by index (0 = death, 1 = death2, 2 = death3).
+func preview_play_death(index: int) -> void:
+	if is_dead or is_dying:
+		preview_reset()
+	if index >= 0 and index < _death_clips.size():
+		_death_clip = _death_clips[index]
+		if _death_clip.ends_with(ANIM_DEATH_3) or _death_clip == ANIM_DEATH_3:
+			_death_fall_local = DEATH3_FALL_LOCAL
+			_death_fall_reach = DEATH3_FALL_REACH
+		elif _death_clip.ends_with(ANIM_DEATH_2) or _death_clip == ANIM_DEATH_2:
+			_death_fall_local = DEATH2_FALL_LOCAL
+			_death_fall_reach = DEATH2_FALL_REACH
+		else:
+			_death_fall_local = DEATH_FALL_LOCAL
+			_death_fall_reach = DEATH_FALL_REACH
+	play_death()
+
+
+## Sandbox preview: loop walk/run for the current posture, or return to idle.
+func preview_set_moving(moving: bool) -> void:
+	if is_dead or is_dying:
+		preview_reset()
+	is_moving = moving
+	if moving:
+		_play_locomotion()
+	else:
+		_play_idle()
 
 
 func set_posture(value: String) -> void:
