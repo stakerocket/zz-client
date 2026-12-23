@@ -979,7 +979,7 @@ func _ensure_preview() -> void:
 	_unit = ZZUnitView.new()
 	_preview_pivot.add_child(_unit)
 	## Feet on pedestal top (sink so boots plant on the slab).
-	_unit.position = Vector3(0.0, PREVIEW_PLATFORM_H - PREVIEW_UNIT_SINK, 0.0)
+	_unit.position = Vector3(0.0, PREVIEW_PLATFORM_H - PREVIEW_UNIT_SINK + ZZUnitView.MODEL_FOOT_SINK, 0.0)
 	_unit.setup("preview", _nick if _nick != "" else "—", Color(0.55, 0.5, 0.42))
 	if _unit.get_node_or_null("UnitUI") != null:
 		_unit.get_node("UnitUI").visible = false

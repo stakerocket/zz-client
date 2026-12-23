@@ -10,10 +10,13 @@ const HEX_SIZE := 0.5 # center → vertex; flat-to-flat ≈ √3 m, vertex-to-ve
 ## Ground contact. DirtBed is y=0; units stand on that plane.
 const HEX_THICK := 0.0
 const GROUND_TEX_PATH := "res://assets/maps/backgrounds/gas_station.jpg"
-## Props: block/block_wall 2×1 (wall = 2 stacked), car 5×2. Scale from mesh AABB.
-## car long=X; block long=Z.
-const HALF_BLOCK_SCENE := preload("res://assets/maps/objects/block/block.glb")
+## Props: concrete_barrier/concrete_barrier_wall 2×1 (wall = 2 stacked), car 5×2, shop_office 10×6.
+## car/shop/barrier long=X. Shop mesh is scaled to 6×4 m.
+const CONCRETE_BARRIER_SCENE := preload("res://assets/maps/objects/concrete_barrier/concrete_barrier.glb")
 const HALF_CAR_SCENE := preload("res://assets/maps/objects/car/car.glb")
+const SHOP_OFFICE_SCENE := preload("res://assets/maps/objects/shop_office/shop_office.glb")
+const SHOP_OFFICE_LEN_M := 6.0
+const SHOP_OFFICE_WID_M := 4.0
 
 signal tile_clicked(grid_pos: Vector2i)
 signal tile_hovered(grid_pos: Vector2i)
@@ -418,9 +421,9 @@ func set_walls(list: Array) -> void:
 		if typeof(w) != TYPE_DICTIONARY:
 			continue
 		var wd: Dictionary = w
-		var kind := str(wd.get("kind", "block_wall"))
+		var kind := str(wd.get("kind", "concrete_barrier_wall"))
 		if kind == "":
-			kind = "block_wall"
+			kind = "concrete_barrier_wall"
 		_walls[ZZLos.wall_key(int(wd.get("x", 0)), int(wd.get("y", 0)))] = kind
 	_rebuild_walls()
 	if _obstacle_clear_on:
@@ -770,9 +773,9 @@ func _rebuild_walls() -> void:
 		var x := int(parts[0])
 		var y := int(parts[1])
 		var kind := str(_walls[key])
-		## Legacy "full" buckets with block_wall (same prop + tier full).
-		var bucket := "block_wall" if kind == "full" else kind
-		if bucket == "block" or bucket == "car" or bucket == "half" or bucket == "block_wall":
+		## Legacy block / block_wall / half / full use the concrete_barrier mesh.
+		var bucket := _prop_bucket(kind)
+		if bucket == "concrete_barrier" or bucket == "car" or bucket == "concrete_barrier_wall" or bucket == "shop_office":
 			if not prop_cells.has(bucket):
 				prop_cells[bucket] = []
 			(prop_cells[bucket] as Array).append(Vector2i(x, y))
@@ -785,7 +788,7 @@ func _rebuild_walls() -> void:
 		var want := _prop_kind_footprint(k)
 		var cells: Array = prop_cells[kind]
 		for cluster in _cluster_prop_cells(cells):
-			## Split merged neighbors into exact kind rects (2×1 / 5×2) so mesh ↔ black hexes match.
+			## Split merged neighbors into exact kind rects (2×1 / 5×2 / 10×6) so mesh ↔ black hexes match.
 			var covered: Dictionary = {}
 			for rect in _extract_kind_rects(cluster, want.x, want.y):
 				for rc in rect:
@@ -957,18 +960,20 @@ const _AXIAL_STEPS: Array[Vector2i] = [
 ]
 ## Invariant: prop mesh must stay inside its occupied hexes — never spill onto empty neighbors.
 ## Scale target = footprint flats * this factor (< 1 leaves a margin at the hex border).
-## Blocks/block_wall: ~30% smaller than prior 0.92.
+## Barriers/barrier walls: ~30% smaller than prior 0.92.
 const PROP_FIT := 0.64
 ## Cars: rectangular GLB in a hex parallelogram — keep mesh on blocked cells.
 const PROP_FIT_CAR := 0.85 ## +10% vs 0.77
-## block_wall: upper block sinks this fraction of AABB height so it rests on concrete, not rebar hooks.
-const BLOCK_STACK_NEST := 0.30
+## concrete_barrier_wall: upper barrier sinks this fraction of AABB height so it rests on concrete, not lift rings.
+const BLOCK_STACK_NEST := 0.09
 
 
 func _prop_kind_footprint(kind: String) -> Vector2i:
 	if kind == "car":
 		return Vector2i(5, 2) # same as server; mesh scale uses this × hex_span × PROP_FIT_CAR
-	return Vector2i(2, 1) # block / block_wall / half
+	if kind == "shop_office":
+		return Vector2i(10, 6) # same as server; mesh scaled to 6×4 m
+	return Vector2i(2, 1) # concrete_barrier / concrete_barrier_wall
 
 
 func _axial_to_ij(ax: Vector2i, origin: Vector2i, sl: Vector2i, sw: Vector2i) -> Vector2i:
@@ -1100,13 +1105,26 @@ func _prop_mesh_aabb(root: Node3D) -> AABB:
 	return merged if has else AABB(Vector3.ZERO, Vector3.ONE)
 
 
+func _prop_bucket(kind: String) -> String:
+	match kind:
+		"full", "block_wall":
+			return "concrete_barrier_wall"
+		"half", "block":
+			return "concrete_barrier"
+		_:
+			return kind
+
+
 func _spawn_prop_cluster(kind: String, cluster: Array) -> Node3D:
-	## Footprint from kind; scale from mesh AABB. block_wall = two blocks stacked (tier full).
+	## Footprint from kind; scale from mesh AABB. concrete_barrier_wall = two barriers stacked (tier full).
 	if cluster.is_empty():
 		return null
 	var use_car := kind == "car"
-	var is_wall := kind == "block_wall"
-	if not use_car and not is_wall and kind != "block" and kind != "half":
+	var use_shop := kind == "shop_office"
+	var use_barrier := kind == "concrete_barrier" or kind == "concrete_barrier_wall"
+	var long_on_x := use_car or use_shop or use_barrier
+	var is_wall := kind == "concrete_barrier_wall"
+	if not use_car and not use_shop and not use_barrier:
 		return null
 	var fp := _prop_kind_footprint(kind)
 	var want_len := fp.x
@@ -1124,9 +1142,10 @@ func _spawn_prop_cluster(kind: String, cluster: Array) -> Node3D:
 	var step_l := _prop_long_step(axials, want_len, want_wid)
 	var fit := PROP_FIT_CAR if use_car else PROP_FIT
 	## One flat-to-flat step × fit; mesh box = want_len × want_wid of those steps.
+	## Shop office is authored in meters: facade 6 m, depth 4 m.
 	var hex_span := HEX_SIZE * sqrt(3.0) * fit
-	var len_span := float(want_len) * hex_span
-	var wid_span := float(want_wid) * hex_span
+	var len_span := SHOP_OFFICE_LEN_M if use_shop else float(want_len) * hex_span
+	var wid_span := SHOP_OFFICE_WID_M if use_shop else float(want_wid) * hex_span
 	var o0 := ZZLos.axial_to_offset(0, 0)
 	var o1 := ZZLos.axial_to_offset(step_l.x, step_l.y)
 	var dir := grid_to_world(o1.x, o1.y) - grid_to_world(o0.x, o0.y)
@@ -1135,34 +1154,38 @@ func _spawn_prop_cluster(kind: String, cluster: Array) -> Node3D:
 		dir = Vector3(0, 0, 1)
 	else:
 		dir = dir.normalized()
-	var scene: PackedScene = HALF_CAR_SCENE if use_car else HALF_BLOCK_SCENE
+	var scene: PackedScene = CONCRETE_BARRIER_SCENE
+	if use_car:
+		scene = HALF_CAR_SCENE
+	elif use_shop:
+		scene = SHOP_OFFICE_SCENE
 	var probe := scene.instantiate() as Node3D
 	if probe == null:
 		return null
 	var ab := _prop_mesh_aabb(probe)
 	probe.free()
-	## block.glb long=Z. car.glb is ~cube — keep length on local X (scale.x = len).
-	var model_len := ab.size.x if use_car else ab.size.z
-	var model_wid := ab.size.z if use_car else ab.size.x
+	## car/shop/barrier long=X.
+	var model_len := ab.size.x if long_on_x else ab.size.z
+	var model_wid := ab.size.z if long_on_x else ab.size.x
 	var model_h := maxf(ab.size.y, 0.01)
 	var s_len := len_span / maxf(model_len, 0.01)
 	var s_wid := wid_span / maxf(model_wid, 0.01)
 	var s_y := (s_len + s_wid) * 0.5
-	## Align length axis with footprint: car local +X, block local +Z.
+	## Align length axis with footprint: car/shop/barrier local +X.
 	var yaw := rad_to_deg(atan2(dir.x, dir.z))
-	if use_car:
+	if long_on_x:
 		yaw -= 90.0
 	var root := Node3D.new()
 	root.position = mid
 	root.rotation_degrees.y = yaw
 	var layers := 2 if is_wall else 1
-	## Full AABB includes rebar loops; nest upper block so it sits on the slab, not on hooks.
+	## Full AABB includes lift rings; nest the upper barrier so it sits on concrete, not on the rings.
 	var stack_step := model_h * s_y * (1.0 - BLOCK_STACK_NEST) if is_wall else model_h * s_y
 	for i in layers:
 		var piece := scene.instantiate() as Node3D
 		if piece == null:
 			continue
-		if use_car:
+		if long_on_x:
 			piece.scale = Vector3(s_len, s_y, s_wid)
 		else:
 			piece.scale = Vector3(s_wid, s_y, s_len)
@@ -1187,6 +1210,8 @@ func _fallback_obstacle_color(kind: String) -> Color:
 	match kind:
 		"car":
 			return Color(0.48, 0.26, 0.16)
+		"shop_office":
+			return Color(0.55, 0.52, 0.48)
 		"window":
 			return Color(0.62, 0.61, 0.58)
 		_:

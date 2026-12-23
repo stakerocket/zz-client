@@ -33,6 +33,15 @@ const SAWED_OFF_SCALE := 0.54432
 const AK47_SCALE := 0.88
 const SAIGA12_SCALE := 1.038
 const MODEL_SCALE := 1.801
+## glTF metallic/roughness factors. 1.0 keeps rider2_rm channels at 1:1.
+const UNIT_METALLIC := 1.0
+const UNIT_ROUGHNESS := 1.0
+## Dielectric highlight. Lower than the old 0.55 so cloth and leather stay matte.
+const UNIT_METALLIC_SPECULAR := 0.30
+## Normal strength. Below 1.0 so seams and rivets stay stable at isometric zoom.
+const UNIT_NORMAL_SCALE := 0.95
+## Rifle idle soles sit 7.12 mm above y=0. Drop the mesh so the gap is 1 mm.
+const MODEL_FOOT_SINK := 0.00612
 const MODEL_YAW_OFFSET := 0.0
 const ANIM_IDLE := "idle"
 const ANIM_PISTOL_IDLE := "pistol_idle"
@@ -261,6 +270,8 @@ func _spawn_model() -> void:
 	if _meshes.is_empty():
 		push_warning("ZZUnitView: rider/rider.glb has no meshes, falling back to capsule")
 		_spawn_capsule_fallback()
+	else:
+		_model_root.position.y = -MODEL_FOOT_SINK
 
 
 func _polish_model_meshes() -> void:
@@ -274,10 +285,13 @@ func _polish_model_meshes() -> void:
 			var mat := mi.get_active_material(si)
 			if mat is BaseMaterial3D:
 				var bm: BaseMaterial3D = mat
+				## Shared imported material: no duplicate() per unit.
 				bm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				bm.metallic = UNIT_METALLIC
+				bm.roughness = UNIT_ROUGHNESS
 				if bm.normal_enabled:
-					bm.normal_scale = 1.15
-				bm.metallic_specular = 0.55
+					bm.normal_scale = UNIT_NORMAL_SCALE
+				bm.metallic_specular = UNIT_METALLIC_SPECULAR
 
 
 func _is_death_clip(key_l: String) -> bool:
@@ -631,6 +645,23 @@ func _weapon_marker_local(gun: Node3D, marker_name: String) -> Vector3:
 	if marker == null:
 		return Vector3.INF
 	return marker.position
+
+
+## World point at the barrel lip of the weapon currently in hand.
+func muzzle_world() -> Vector3:
+	var fallback := global_position + Vector3(0.0, CAPSULE_HEIGHT * 0.62, 0.0)
+	if is_dead or is_dying:
+		return fallback
+	var skin := _weapon_skin()
+	if skin == "" or not _weapon_nodes.has(skin):
+		return fallback
+	var gun: Node3D = _weapon_nodes[skin]
+	if gun == null or not is_instance_valid(gun) or not gun.visible:
+		return fallback
+	var muzzle := gun.get_node_or_null("Muzzle") as Node3D
+	if muzzle == null:
+		return fallback
+	return muzzle.global_position
 
 
 ## Right palm on the pistol grip, left palm on the handguard. Scale follows the hand span.

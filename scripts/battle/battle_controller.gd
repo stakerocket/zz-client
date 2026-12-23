@@ -1440,6 +1440,12 @@ func _play_shoot_event(e: Dictionary) -> void:
 
 
 func _unit_muzzle(uv: ZZUnitView) -> Vector3:
+	if uv != null and is_instance_valid(uv):
+		return uv.muzzle_world()
+	return Vector3(0.0, ZZUnitView.CAPSULE_HEIGHT * 0.62, 0.0)
+
+
+func _unit_aim_point(uv: ZZUnitView) -> Vector3:
 	return uv.global_position + Vector3(0, ZZUnitView.CAPSULE_HEIGHT * 0.62, 0)
 
 
@@ -1613,7 +1619,7 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 		var wc: Vector2i = outcome.get("wall", Vector2i.ZERO)
 		impact = grid.grid_to_world(wc.x, wc.y) + Vector3(0, 1.0, 0)
 	else:
-		impact = _unit_muzzle(target)
+		impact = _unit_aim_point(target)
 	actor.face_world(impact)
 	actor.play_fire()
 	await get_tree().create_timer(0.12).timeout

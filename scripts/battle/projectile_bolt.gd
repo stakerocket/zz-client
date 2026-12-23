@@ -19,8 +19,8 @@ func _ready() -> void:
 	mat.emission = Color(tint.r, tint.g, tint.b)
 	mat.emission_energy_multiplier = 1.15
 	mi.material_override = mat
-	## look_at aims -Z; keep the leading tip on the flight point.
-	mi.position = Vector3(0.0, 0.0, TRACER_SIZE.z * 0.5)
+	## look_at aims -Z. Keep the tail on the muzzle and the streak toward the target.
+	mi.position = Vector3(0.0, 0.0, -TRACER_SIZE.z * 0.5)
 	add_child(mi)
 
 

@@ -465,12 +465,12 @@ static func _open_defense(target_posture: String) -> float:
 ## Cover tier: full / half / window (object kind → rules). Mirrors server ObstacleKind.Tier.
 static func cover_tier(kind: String) -> String:
 	match kind:
-		"block_wall", "full":
+		"concrete_barrier_wall", "block_wall", "full", "shop_office":
 			return "full"
 		"window":
 			return "window"
 		_:
-			return "half" # block, car, half, unknown
+			return "half" # concrete_barrier, car, block, half, unknown
 
 
 static func _is_full_cover_kind(kind: String) -> bool:
