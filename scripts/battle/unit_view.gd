@@ -1242,7 +1242,13 @@ func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: b
 		tw.tween_property(self, "position", target, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	else:
 		tw.tween_property(self, "position", target, dur).set_trans(Tween.TRANS_LINEAR)
-	await tw.finished
+	# kill() does not emit finished. Poll validity so death or a replaced step cannot hang playback.
+	while is_instance_valid(tw) and tw.is_valid():
+		if is_dead or is_dying:
+			return
+		await get_tree().process_frame
+	if is_dead or is_dying:
+		return
 	if _move_tween == tw:
 		position = target
 		_move_tween = null

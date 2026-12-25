@@ -84,6 +84,9 @@ var current_turn: int = 1
 var in_battle: bool = false
 var _playing_events: bool = false
 var _shot_fx_pending: int = 0
+## Shot waves are spaced by server clock. 1 AP matches a standing hex step.
+var _prev_shot_clock: int = -1
+var _prev_shot_start_msec: int = 0
 var _resolve_queue: Array = [] # pending battle_state / battle_end payloads
 var _turn_start_pos: Vector2i = Vector2i.ZERO
 var _turn_start_yaw: float = 0.0
@@ -1093,6 +1096,8 @@ func _play_events(events: Variant) -> void:
 	if list.is_empty():
 		return
 	var groups := _group_events_by_clock(list)
+	_prev_shot_clock = -1
+	_prev_shot_start_msec = 0
 	var gi := 0
 	while gi < groups.size():
 		var group: Array = groups[gi]
@@ -1178,42 +1183,102 @@ func _group_events_by_clock(list: Array) -> Array:
 	return groups
 
 
+func _group_clock(group: Array) -> int:
+	for ev in group:
+		if typeof(ev) == TYPE_DICTIONARY:
+			return int((ev as Dictionary).get("clock", 0))
+	return 0
+
+
+func _is_shot_type(t: String) -> bool:
+	return t == "shoot" or t == "burst" or t == "duplet"
+
+
+func _wait_for_shot_clock(clock: int) -> void:
+	if _prev_shot_clock < 0:
+		return
+	var gap := clock - _prev_shot_clock
+	if gap <= 0:
+		return
+	var need_ms := int(round(float(gap) * ZZUnitView.MOVE_DURATION * 1000.0))
+	var elapsed := Time.get_ticks_msec() - _prev_shot_start_msec
+	var remain_ms := need_ms - elapsed
+	if remain_ms > 0:
+		await get_tree().create_timer(float(remain_ms) / 1000.0).timeout
+
+
 func _play_event_group(group: Array, groups: Array = [], gi: int = 0) -> void:
 	if group.is_empty():
 		return
-	if group.size() == 1:
-		await _play_one_event(group[0], groups, gi)
-		return
-	# Same clock may pack several free run-steps for one actor — never tween those in parallel.
+	# Same clock follows server order: moves, then other actions, then simultaneous shots.
 	var move_by_actor: Dictionary = {}
-	var others: Array = []
+	var postures: Array = []
+	var switches: Array = []
+	var medkits: Array = []
+	var reloads: Array = []
+	var shots: Array = []
+	var rest: Array = []
 	for ev in group:
 		if typeof(ev) != TYPE_DICTIONARY:
 			continue
 		var e: Dictionary = ev
-		if str(e.get("type", "")) == "move":
+		var t := str(e.get("type", ""))
+		if t == "move":
 			var aid := str(e.get("actor_id", ""))
 			if not move_by_actor.has(aid):
 				move_by_actor[aid] = []
 			(move_by_actor[aid] as Array).append(e)
+		elif t == "posture":
+			postures.append(e)
+		elif t == "switch_weapon":
+			switches.append(e)
+		elif t == "medkit":
+			medkits.append(e)
+		elif t == "reload":
+			reloads.append(e)
+		elif _is_shot_type(t):
+			shots.append(e)
 		else:
-			others.append(e)
-	var tasks := move_by_actor.size() + others.size()
-	if tasks <= 0:
+			rest.append(e)
+	await _play_moves_parallel(move_by_actor, groups, gi)
+	await _play_events_parallel(postures, groups, gi)
+	await _play_events_parallel(switches, groups, gi)
+	await _play_events_parallel(medkits, groups, gi)
+	await _play_events_parallel(reloads, groups, gi)
+	await _play_events_parallel(rest, groups, gi)
+	if shots.is_empty():
 		return
-	if tasks == 1 and others.is_empty():
+	await _wait_for_shot_clock(_group_clock(group))
+	_prev_shot_clock = _group_clock(group)
+	_prev_shot_start_msec = Time.get_ticks_msec()
+	for e in shots:
+		_launch_shoot_fx(e)
+	await _await_shot_fx()
+
+
+func _play_moves_parallel(move_by_actor: Dictionary, groups: Array, gi: int) -> void:
+	if move_by_actor.is_empty():
+		return
+	if move_by_actor.size() == 1:
 		for aid in move_by_actor.keys():
 			await _play_move_chain_for_group(move_by_actor[aid], groups, gi)
 		return
-	var pending := {"n": tasks}
+	var pending := {"n": move_by_actor.size()}
 	for aid in move_by_actor.keys():
 		_play_move_chain_parallel(move_by_actor[aid], pending, groups, gi)
-	for e in others:
-		if str(e.get("type", "")) in ["shoot", "burst", "duplet"]:
-			_launch_shoot_fx(e)
-			pending.n = int(pending.n) - 1
-		else:
-			_play_one_event_parallel(e, pending, groups, gi)
+	while int(pending.n) > 0:
+		await get_tree().process_frame
+
+
+func _play_events_parallel(events: Array, groups: Array, gi: int) -> void:
+	if events.is_empty():
+		return
+	if events.size() == 1:
+		await _play_one_event(events[0], groups, gi)
+		return
+	var pending := {"n": events.size()}
+	for e in events:
+		_play_one_event_parallel(e, pending, groups, gi)
 	while int(pending.n) > 0:
 		await get_tree().process_frame
 
@@ -1260,7 +1325,11 @@ func _play_one_event(e: Dictionary, groups: Array = [], gi: int = 0) -> void:
 			# Loadout already applied optimistically while planning; final sync via state.
 			pass
 		"shoot", "burst", "duplet":
+			await _wait_for_shot_clock(int(e.get("clock", 0)))
+			_prev_shot_clock = int(e.get("clock", 0))
+			_prev_shot_start_msec = Time.get_ticks_msec()
 			_launch_shoot_fx(e)
+			await _await_shot_fx()
 		_:
 			pass
 
@@ -1362,7 +1431,7 @@ func _play_move_chain(events: Array, stop_after_last: bool = true) -> void:
 	var first: Dictionary = events[0]
 	var actor_id := str(first.get("actor_id", ""))
 	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv == null or not is_instance_valid(uv):
+	if uv == null or not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
 		return
 	var from0 := Vector2i(int(first.get("from_x", 0)), int(first.get("from_y", 0)))
 	# Rewind once to path start (local prediction already finished at destination).
@@ -1372,6 +1441,8 @@ func _play_move_chain(events: Array, stop_after_last: bool = true) -> void:
 		var to := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
 		var stop_at_end := stop_after_last and i == events.size() - 1
 		await uv.animate_move_to(grid.grid_to_world(to.x, to.y), true, stop_at_end)
+		if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
+			return
 		if players.has(actor_id):
 			players[actor_id]["x"] = to.x
 			players[actor_id]["y"] = to.y
@@ -1391,6 +1462,8 @@ func _play_move_event(e: Dictionary, stop_at_end: bool = true) -> void:
 	if uv.global_position.distance_squared_to(from_w) > 0.0004:
 		uv.position = from_w
 	await uv.animate_move_to(grid.grid_to_world(to.x, to.y), true, stop_at_end)
+	if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
+		return
 	if players.has(actor_id):
 		players[actor_id]["x"] = to.x
 		players[actor_id]["y"] = to.y
@@ -1426,7 +1499,7 @@ func _play_shoot_event(e: Dictionary) -> void:
 			await get_tree().create_timer(shot_gap).timeout
 	await get_tree().create_timer(0.08).timeout
 	var muzzle := _unit_muzzle(actor)
-	var tracer_end := _shot_impact_at(impact_cell, muzzle)
+	var tracer_end := _shot_impact_at(impact_cell, muzzle, target_id, hit_wall)
 	await _fly_projectile(muzzle, tracer_end, actor.color)
 	if hit_wall:
 		## Don't play miss.wav here — it was stealing the gunshot pool slot.
@@ -1500,9 +1573,13 @@ func _blood_hit_point(target: ZZUnitView, from: Vector3) -> Vector3:
 	return chest - incoming.normalized() * ZZUnitView.CAPSULE_RADIUS
 
 
-## Tracer stays level with the barrel: same height at the muzzle and at the hex.
-func _shot_impact_at(cell: Vector2i, muzzle: Vector3) -> Vector3:
+## Tracer stays level with the barrel. Unit shots stop on the model, walls stay on the hex.
+func _shot_impact_at(cell: Vector2i, muzzle: Vector3, target_id: String = "", hit_wall: bool = false) -> Vector3:
 	var impact := grid.grid_to_world(cell.x, cell.y)
+	if not hit_wall and target_id != "":
+		var target: ZZUnitView = unit_nodes.get(target_id)
+		if target != null and is_instance_valid(target):
+			impact = target.global_position
 	impact.y = muzzle.y
 	return impact
 
@@ -1689,7 +1766,7 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 	actor.play_fire()
 	await get_tree().create_timer(0.12).timeout
 	var muzzle := _unit_muzzle(actor)
-	var tracer_end := _shot_impact_at(impact_cell, muzzle)
+	var tracer_end := _shot_impact_at(impact_cell, muzzle, target_id, hit_wall)
 	await _fly_projectile(muzzle, tracer_end, actor.color, true)
 	if hit_wall:
 		var wall_hit := grid.grid_to_world(impact_cell.x, impact_cell.y) + Vector3(0, 1.0, 0)
