@@ -24,6 +24,18 @@ func _ready() -> void:
 	add_child(mi)
 
 
+func set_streak_length(length: float) -> void:
+	length = maxf(length, 0.05)
+	var mi := get_child(0) as MeshInstance3D
+	if mi == null:
+		return
+	var mesh := mi.mesh as BoxMesh
+	if mesh == null:
+		return
+	mesh.size = Vector3(TRACER_SIZE.x, TRACER_SIZE.y, length)
+	mi.position = Vector3(0.0, 0.0, -length * 0.5)
+
+
 func aim_at(target: Vector3) -> void:
 	var dir := target - global_position
 	if dir.length_squared() < 0.0001:

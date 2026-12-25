@@ -83,6 +83,7 @@ var _deadline_left: float = 0.0
 var current_turn: int = 1
 var in_battle: bool = false
 var _playing_events: bool = false
+var _shot_fx_pending: int = 0
 var _resolve_queue: Array = [] # pending battle_state / battle_end payloads
 var _turn_start_pos: Vector2i = Vector2i.ZERO
 var _turn_start_yaw: float = 0.0
@@ -1106,11 +1107,13 @@ func _play_events(events: Variant) -> void:
 					break
 				chain.append_array(nxt)
 				j += 1
-			await _play_move_chain(chain)
+			var stop_after := not _actor_move_continues(groups, j - 1, actor_id)
+			await _play_move_chain(chain, stop_after)
 			gi = j
 		else:
 			await _play_event_group(group, groups, gi)
 			gi += 1
+	await _await_shot_fx()
 
 
 func _is_solo_actor_move_group(group: Array) -> bool:
@@ -1206,7 +1209,11 @@ func _play_event_group(group: Array, groups: Array = [], gi: int = 0) -> void:
 	for aid in move_by_actor.keys():
 		_play_move_chain_parallel(move_by_actor[aid], pending, groups, gi)
 	for e in others:
-		_play_one_event_parallel(e, pending, groups, gi)
+		if str(e.get("type", "")) in ["shoot", "burst", "duplet"]:
+			_launch_shoot_fx(e)
+			pending.n = int(pending.n) - 1
+		else:
+			_play_one_event_parallel(e, pending, groups, gi)
 	while int(pending.n) > 0:
 		await get_tree().process_frame
 
@@ -1253,9 +1260,24 @@ func _play_one_event(e: Dictionary, groups: Array = [], gi: int = 0) -> void:
 			# Loadout already applied optimistically while planning; final sync via state.
 			pass
 		"shoot", "burst", "duplet":
-			await _play_shoot_event(e)
+			_launch_shoot_fx(e)
 		_:
 			pass
+
+
+func _launch_shoot_fx(e: Dictionary) -> void:
+	_shot_fx_pending += 1
+	_run_shoot_fx(e)
+
+
+func _run_shoot_fx(e: Dictionary) -> void:
+	await _play_shoot_event(e)
+	_shot_fx_pending = maxi(0, _shot_fx_pending - 1)
+
+
+func _await_shot_fx() -> void:
+	while _shot_fx_pending > 0:
+		await get_tree().process_frame
 
 
 func _play_switch_weapon_event(e: Dictionary) -> void:
@@ -1383,9 +1405,9 @@ func _play_shoot_event(e: Dictionary) -> void:
 	var actor: ZZUnitView = unit_nodes.get(actor_id)
 	if actor == null or not is_instance_valid(actor):
 		return
-	var impact := grid.grid_to_world(int(e.get("to_x", 0)), int(e.get("to_y", 0))) + Vector3(0, 1.4, 0)
+	var impact_cell := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
 	var hit_wall := bool(e.get("hit_wall", false))
-	actor.face_world(impact)
+	actor.face_world(grid.grid_to_world(impact_cell.x, impact_cell.y))
 	# Fire pose + bolt slightly overlap for snappier feedback.
 	actor.play_fire()
 	var act_type := str(e.get("type", "shoot"))
@@ -1403,12 +1425,27 @@ func _play_shoot_event(e: Dictionary) -> void:
 		if shot_gap > 0.0 and i < rounds - 1:
 			await get_tree().create_timer(shot_gap).timeout
 	await get_tree().create_timer(0.08).timeout
-	await _fly_projectile(_unit_muzzle(actor), impact, actor.color)
+	var muzzle := _unit_muzzle(actor)
+	var tracer_end := _shot_impact_at(impact_cell, muzzle)
+	await _fly_projectile(muzzle, tracer_end, actor.color)
 	if hit_wall:
 		## Don't play miss.wav here — it was stealing the gunshot pool slot.
 		Sfx.play_hit_wall()
-		_wall_burst_at(impact, impact - _unit_muzzle(actor), false, Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0))))
+		var wall_hit := grid.grid_to_world(impact_cell.x, impact_cell.y) + Vector3(0, 1.4, 0)
+		_wall_burst_at(wall_hit, wall_hit - muzzle, false, impact_cell)
 		return
+	## Tracer has arrived: blood, flash and damage are instant and do not hold the queue.
+	_present_shot_result_now(e, muzzle)
+	var target: ZZUnitView = unit_nodes.get(target_id)
+	if target != null and is_instance_valid(target) and target.is_dying:
+		while is_instance_valid(target) and target.is_dying:
+			await get_tree().process_frame
+
+
+func _present_shot_result_now(e: Dictionary, from: Vector3) -> void:
+	if bool(e.get("hit_wall", false)):
+		return
+	var target_id := str(e.get("target_id", ""))
 	var target: ZZUnitView = unit_nodes.get(target_id)
 	if target == null or not is_instance_valid(target):
 		return
@@ -1417,30 +1454,25 @@ func _play_shoot_event(e: Dictionary) -> void:
 	var crit := bool(e.get("crit", false))
 	var hits_v: Variant = e.get("hits", [])
 	var hits: Array = hits_v if typeof(hits_v) == TYPE_ARRAY else []
+	var act_type := str(e.get("type", "shoot"))
 	if damage > 0:
-		spawn_blood_impact(impact, impact - _unit_muzzle(actor))
+		var body_hit := _blood_hit_point(target, from)
+		spawn_blood_impact(body_hit, body_hit - from)
 		target.prepare_death()
-		var death_yaw := _death_fall_yaw(target_id, target)
-		# Duplet: one float (total after ПУ); crit style if any barrel critted.
-		if act_type == "duplet":
-			await target.apply_hit(damage, hp_after, death_yaw, crit)
-		elif hits.size() > 1:
-			await target.apply_hits(hits, hp_after, death_yaw)
-		elif hits.size() == 1:
-			var h0: Variant = hits[0]
-			var hcrit := crit
+		if act_type == "duplet" or hits.size() <= 1:
 			var hdmg := damage
-			if typeof(h0) == TYPE_DICTIONARY:
-				hdmg = int(h0.get("damage", damage))
-				hcrit = bool(h0.get("crit", crit))
-			await target.apply_hit(hdmg, hp_after, death_yaw, hcrit)
+			var hcrit := crit
+			if hits.size() == 1 and typeof(hits[0]) == TYPE_DICTIONARY:
+				hdmg = int(hits[0].get("damage", damage))
+				hcrit = bool(hits[0].get("crit", crit))
+			target.apply_hit(hdmg, hp_after, _death_fall_yaw(target_id, target), hcrit)
 		else:
-			await target.apply_hit(damage, hp_after, death_yaw, crit)
+			target.apply_hits(hits, hp_after, _death_fall_yaw(target_id, target))
+		if hp_after <= 0:
+			target.play_death(_death_fall_yaw(target_id, target))
 	else:
-		## Miss on a character: no blood and no sparks. Keep the «мимо» float.
-		await target.apply_miss()
-		target.prepare_death()
-		target.set_hp(hp_after, true, _death_fall_yaw(target_id, target))
+		target.apply_miss()
+		target.set_hp(hp_after, false)
 	if players.has(target_id):
 		players[target_id]["hp"] = hp_after
 	if target_id == your_id:
@@ -1456,6 +1488,23 @@ func _unit_muzzle(uv: ZZUnitView) -> Vector3:
 
 func _unit_aim_point(uv: ZZUnitView) -> Vector3:
 	return uv.global_position + Vector3(0, ZZUnitView.CAPSULE_HEIGHT * 0.62, 0)
+
+
+## Entry wound: chest height, on the side the tracer arrived from.
+func _blood_hit_point(target: ZZUnitView, from: Vector3) -> Vector3:
+	var chest := _unit_aim_point(target)
+	var incoming := chest - from
+	incoming.y = 0.0
+	if incoming.length_squared() < 0.0001:
+		return chest
+	return chest - incoming.normalized() * ZZUnitView.CAPSULE_RADIUS
+
+
+## Tracer stays level with the barrel: same height at the muzzle and at the hex.
+func _shot_impact_at(cell: Vector2i, muzzle: Vector3) -> Vector3:
+	var impact := grid.grid_to_world(cell.x, cell.y)
+	impact.y = muzzle.y
+	return impact
 
 
 func _pick_unit_cell_at_screen(screen_pos: Vector2) -> Vector2i:
@@ -1602,14 +1651,24 @@ func _fly_projectile(from: Vector3, to: Vector3, _tint: Color, preview: bool = f
 	units_root.add_child(bolt)
 	var start := from
 	var end := to
-	if end.y < 0.3:
-		end.y = 1.0
-	if start.y < 0.3:
-		start.y = 1.1
+	## Keep the streak horizontal even if a caller still passes a chest/wall height.
+	end.y = start.y
+	if start.y < 0.12:
+		start.y = 0.12
+		end.y = 0.12
+	## The node is the tail. Stop early so the head, not the tail, arrives at `end`.
+	var delta := end - start
+	var dist := delta.length()
+	var length := minf(ZZProjectileBolt.TRACER_SIZE.z, maxf(dist, 0.05))
+	if bolt.has_method("set_streak_length"):
+		bolt.set_streak_length(length)
+	var stop := end
+	if dist > length:
+		stop = start + delta * ((dist - length) / dist)
 	bolt.global_position = start
 	bolt.aim_at(end)
 	var tw := units_root.create_tween()
-	tw.tween_property(bolt, "global_position", end, PROJECTILE_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(bolt, "global_position", stop, PROJECTILE_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	await tw.finished
 	if is_instance_valid(bolt):
 		bolt.queue_free()
@@ -1622,23 +1681,22 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 		return
 	if not is_instance_valid(actor) or not is_instance_valid(target):
 		return
-	var impact: Vector3
 	var hit_wall := bool(outcome.get("blocked", false))
+	var impact_cell := Vector2i(int(players.get(target_id, {}).get("x", 0)), int(players.get(target_id, {}).get("y", 0)))
 	if hit_wall:
-		var wc: Vector2i = outcome.get("wall", Vector2i.ZERO)
-		impact = grid.grid_to_world(wc.x, wc.y) + Vector3(0, 1.0, 0)
-	else:
-		impact = _unit_aim_point(target)
-	actor.face_world(impact)
+		impact_cell = outcome.get("wall", Vector2i.ZERO)
+	actor.face_world(grid.grid_to_world(impact_cell.x, impact_cell.y))
 	actor.play_fire()
 	await get_tree().create_timer(0.12).timeout
-	await _fly_projectile(_unit_muzzle(actor), impact, actor.color, true)
+	var muzzle := _unit_muzzle(actor)
+	var tracer_end := _shot_impact_at(impact_cell, muzzle)
+	await _fly_projectile(muzzle, tracer_end, actor.color, true)
 	if hit_wall:
-		var wc_burst: Vector2i = outcome.get("wall", Vector2i.ZERO)
-		_wall_burst_at(impact, impact - _unit_muzzle(actor), true, wc_burst)
+		var wall_hit := grid.grid_to_world(impact_cell.x, impact_cell.y) + Vector3(0, 1.0, 0)
+		_wall_burst_at(wall_hit, wall_hit - muzzle, true, impact_cell)
 		return
 	if is_instance_valid(target) and not target.is_dead and not target.is_dying:
-		await target.flash_hit()
+		target.flash_hit()
 
 
 func spawn_blood_impact(hit_pos: Vector3, shot_dir: Vector3) -> void:

@@ -170,7 +170,7 @@ func _ready() -> void:
 	# Screen-aligned UI (copies camera basis) — no Label3D billboard tilt.
 	_ui_root = Node3D.new()
 	_ui_root.name = "UnitUI"
-	_ui_root.position = Vector3(0, CAPSULE_HEIGHT + 0.50, 0)
+	_ui_root.position = Vector3(0, CAPSULE_HEIGHT + 0.25, 0)
 	add_child(_ui_root)
 
 	_label = Label3D.new()
@@ -1164,17 +1164,14 @@ func set_hp(value: int, animate_death: bool = true, death_yaw: float = NAN) -> v
 
 func apply_hit(damage: int, hp_after: int, death_yaw: float = NAN, crit: bool = false) -> void:
 	show_damage_number(damage, crit)
-	await flash_hit()
-	var will_die := hp > 0 and hp_after <= 0 and not is_dead
+	flash_hit()
 	set_hp(hp_after, false)
-	if will_die:
-		await play_death(death_yaw)
 
 
 ## hits: Array of {damage, crit} — one float per cartridge (burst).
 func apply_hits(hits: Array, hp_after: int, death_yaw: float = NAN) -> void:
 	if hits.is_empty():
-		await flash_hit()
+		flash_hit()
 		set_hp(hp_after, false)
 		return
 	var shown := 0
@@ -1186,16 +1183,11 @@ func apply_hits(hits: Array, hp_after: int, death_yaw: float = NAN) -> void:
 		var is_crit := bool(h.get("crit", false))
 		if dmg <= 0:
 			continue
-		if shown > 0:
-			await get_tree().create_timer(0.22).timeout
 		# Vertical column only (no side shift).
 		show_damage_number(dmg, is_crit, 0.0, float(shown) * 0.78)
 		shown += 1
-	await flash_hit()
-	var will_die := hp > 0 and hp_after <= 0 and not is_dead
+	flash_hit()
 	set_hp(hp_after, false)
-	if will_die:
-		await play_death(death_yaw)
 
 
 func apply_heal(heal: int, hp_after: int) -> void:
@@ -1291,7 +1283,7 @@ func _float_label(text: String, col: Color, x_off: float = 0.0, y_off: float = 0
 
 func apply_miss() -> void:
 	show_miss()
-	await flash_miss()
+	flash_miss()
 
 
 func flash_miss() -> void:
@@ -1379,16 +1371,12 @@ func clear_aim_preview() -> void:
 
 
 func flash_hit() -> void:
+	## Instant overlay: does not scale the unit or hold the event queue.
 	var tint := Color(1.0, 0.45, 0.35, 1.0)
+	_set_overlay_alpha(0.75, tint)
 	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(self, "scale", Vector3(1.15, 1.15, 1.15), 0.08)
-	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.0, 0.75, 0.08)
-	tw.chain().set_parallel(true)
-	tw.tween_property(self, "scale", Vector3.ONE, 0.12)
 	tw.tween_method(func(a: float) -> void: _set_overlay_alpha(a, tint), 0.75, 0.0, 0.12)
-	await tw.finished
-	_clear_overlay()
+	tw.tween_callback(_clear_overlay)
 
 
 func play_death(death_yaw: float = NAN) -> void:
