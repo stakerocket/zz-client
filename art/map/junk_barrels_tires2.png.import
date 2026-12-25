@@ -2,19 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ckwn8chqg0nqa"
-path="res://.godot/imported/shop_office_ruined_shop_office_3d_model_Clone1_normal.jpg-1aebabf0533fdf99d9a557215791b14c.ctex"
+uid="uid://cg1hlwvhf4axg"
+path="res://.godot/imported/junk_barrels_tires2.png-0288dea2bf2ead9b93dbeda7084c9c7a.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "8ddb3e67c01bd19c293b8d5d5c344fe8"
 }
 
 [deps]
 
-source_file="res://assets/maps/objects/shop_office/shop_office_ruined_shop_office_3d_model_Clone1_normal.jpg"
-dest_files=["res://.godot/imported/shop_office_ruined_shop_office_3d_model_Clone1_normal.jpg-1aebabf0533fdf99d9a557215791b14c.ctex"]
+source_file="res://art/map/junk_barrels_tires2.png"
+dest_files=["res://.godot/imported/junk_barrels_tires2.png-0288dea2bf2ead9b93dbeda7084c9c7a.ctex"]
 
 [params]
 
@@ -26,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bsurdtn3sq3ly"
-path="res://.godot/imported/shop_office_ruined_shop_office_3d_model_Clone1_rm.jpg-e4c04d8c27d32df36ab224cf65e27966.ctex"
+uid="uid://b8fy2v3yw64lw"
+path="res://.godot/imported/shop_office_tripo_image_ce5fc40e-edc2-4256-82d3-a55cb7556bcf_0_3.jpg-6ffa190b26bb24bd8bad026053cb6615.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "222bdb67f51504e093a4139cf4bcf379"
+"md5": "eca31db74fe82c6fd1693a276266f181"
 }
 
 [deps]
 
-source_file="res://assets/maps/objects/shop_office/shop_office_ruined_shop_office_3d_model_Clone1_rm.jpg"
-dest_files=["res://.godot/imported/shop_office_ruined_shop_office_3d_model_Clone1_rm.jpg-e4c04d8c27d32df36ab224cf65e27966.ctex"]
+source_file="res://assets/maps/objects/shop_office/shop_office_tripo_image_ce5fc40e-edc2-4256-82d3-a55cb7556bcf_0_3.jpg"
+dest_files=["res://.godot/imported/shop_office_tripo_image_ce5fc40e-edc2-4256-82d3-a55cb7556bcf_0_3.jpg-6ffa190b26bb24bd8bad026053cb6615.ctex"]
 
 [params]
 

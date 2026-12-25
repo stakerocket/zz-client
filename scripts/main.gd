@@ -110,10 +110,15 @@ func _ready() -> void:
 	ui.sandbox_pressed.connect(func():
 		_set_battle_view_active(false)
 	)
+	ui.editor_pressed.connect(func():
+		_set_battle_view_active(false)
+		get_tree().change_scene_to_file("res://scenes/map_editor.tscn")
+	)
 	ui.sandbox_closed.connect(func():
 		_set_battle_view_active(false)
 	)
 	ui.find_match_pressed.connect(_on_find_match)
+	ui.find_bot_pressed.connect(_on_find_bot)
 	ui.cancel_match_pressed.connect(_on_cancel_match)
 	battle.queue_left.connect(func(): ui.set_searching(false))
 	battle.enemy_dossier_changed.connect(_on_enemy_dossier_changed)
@@ -254,6 +259,16 @@ func _on_find_match() -> void:
 	var ok: bool = await battle.connect_and_find(ui.player_nick)
 	if not ok:
 		ui.set_searching(false)
+		ui.show_login(false)
+		var err := battle.last_connect_error
+		ui.set_login_error(err if err != "" else "Сервер недоступен")
+
+
+func _on_find_bot() -> void:
+	ui.set_find_enabled(false)
+	var ok: bool = await battle.connect_and_find_bot(ui.player_nick)
+	if not ok:
+		ui.set_find_enabled(true)
 		ui.show_login(false)
 		var err := battle.last_connect_error
 		ui.set_login_error(err if err != "" else "Сервер недоступен")

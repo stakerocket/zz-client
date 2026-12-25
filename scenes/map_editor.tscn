@@ -1,0 +1,152 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/editor/map_editor.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/editor/map_canvas.gd" id="2"]
+
+[node name="MapEditor" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Root" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Canvas" type="Control" parent="Root"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+script = ExtResource("2")
+
+[node name="SideScroll" type="ScrollContainer" parent="Root"]
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Side" type="VBoxContainer" parent="Root/SideScroll"]
+custom_minimum_size = Vector2(280, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Редактор карты"
+
+[node name="Status" type="Label" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Готово"
+
+[node name="SizeRow" type="HBoxContainer" parent="Root/SideScroll/Side"]
+layout_mode = 2
+
+[node name="Width" type="SpinBox" parent="Root/SideScroll/Side/SizeRow"]
+layout_mode = 2
+min_value = 4.0
+max_value = 160.0
+value = 72.0
+
+[node name="Height" type="SpinBox" parent="Root/SideScroll/Side/SizeRow"]
+layout_mode = 2
+min_value = 4.0
+max_value = 160.0
+value = 62.0
+
+[node name="ResizeBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Изменить размер"
+
+[node name="BgLabel" type="Label" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Фон"
+
+[node name="BgPreset" type="OptionButton" parent="Root/SideScroll/Side"]
+layout_mode = 2
+
+[node name="BgBind" type="OptionButton" parent="Root/SideScroll/Side"]
+layout_mode = 2
+
+[node name="BgTexture" type="LineEdit" parent="Root/SideScroll/Side"]
+layout_mode = 2
+placeholder_text = "res://assets/maps/backgrounds/gas_station.jpg"
+
+[node name="BgColor" type="ColorPickerButton" parent="Root/SideScroll/Side"]
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+color = Color(0.227451, 0.203922, 0.172549, 1)
+
+[node name="Tools" type="VBoxContainer" parent="Root/SideScroll/Side"]
+layout_mode = 2
+
+[node name="RotateBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Поворот (R)"
+
+[node name="CoverOverlay" type="CheckBox" parent="Root/SideScroll/Side"]
+layout_mode = 2
+button_pressed = true
+text = "Оверлей укрытий"
+
+[node name="LosOverlay" type="CheckBox" parent="Root/SideScroll/Side"]
+layout_mode = 2
+button_pressed = true
+text = "Оверлей LoS"
+
+[node name="SpawnOverlay" type="CheckBox" parent="Root/SideScroll/Side"]
+layout_mode = 2
+button_pressed = true
+text = "Оверлей спавнов"
+
+[node name="SaveBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Сохранить"
+
+[node name="LoadBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Загрузить"
+
+[node name="ValidateBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Проверить"
+
+[node name="UndoBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Отмена"
+
+[node name="RedoBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Повтор"
+
+[node name="BackBtn" type="Button" parent="Root/SideScroll/Side"]
+layout_mode = 2
+text = "Назад"
+
+[node name="Report" type="RichTextLabel" parent="Root/SideScroll/Side"]
+custom_minimum_size = Vector2(0, 140)
+layout_mode = 2
+fit_content = false
+scroll_active = true
+
+[node name="FileDialog" type="FileDialog" parent="."]
+title = "Карта"
+file_mode = 1
+access = 2
+filters = PackedStringArray("*.json ; JSON")
+
+[node name="HTTP" type="HTTPRequest" parent="."]
+
+[connection signal="pressed" from="Root/SideScroll/Side/ResizeBtn" to="." method="_on_resize_pressed"]
+[connection signal="pressed" from="Root/SideScroll/Side/SaveBtn" to="." method="_on_save_pressed"]
+[connection signal="pressed" from="Root/SideScroll/Side/LoadBtn" to="." method="_on_load_pressed"]
+[connection signal="pressed" from="Root/SideScroll/Side/ValidateBtn" to="." method="_on_validate_pressed"]
+[connection signal="pressed" from="Root/SideScroll/Side/UndoBtn" to="." method="_undo"]
+[connection signal="pressed" from="Root/SideScroll/Side/RedoBtn" to="." method="_redo"]
+[connection signal="pressed" from="Root/SideScroll/Side/BackBtn" to="." method="_back"]
+[connection signal="file_selected" from="FileDialog" to="." method="_on_file_selected"]

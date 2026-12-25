@@ -518,6 +518,15 @@ func connect_and_find(nick: String) -> bool:
 	return true
 
 
+func connect_and_find_bot(nick: String) -> bool:
+	if nick == "":
+		return false
+	if not await _ensure_ws():
+		return false
+	ws.send_dict(ZZProtocol.find_bot_match(nick))
+	return true
+
+
 func cancel_find_match() -> void:
 	if not ws.is_open():
 		return

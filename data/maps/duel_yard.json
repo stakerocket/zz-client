@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "id": "duel_yard",
+  "name": "Duel yard",
+  "grid": {
+    "width": 72,
+    "height": 62,
+    "layout": "flat_top_odd_q"
+  },
+  "background": {
+    "preset": "gas_station",
+    "texture": "res://assets/maps/backgrounds/gas_station.jpg",
+    "color": "#3a342c",
+    "bind": "grid"
+  },
+  "surfaces": [
+    {
+      "x": 3,
+      "y": 3,
+      "kind": "road"
+    }
+  ],
+  "spawns": [
+    {
+      "id": "p1",
+      "x": 2,
+      "y": 2
+    },
+    {
+      "id": "p2",
+      "x": 8,
+      "y": 2
+    }
+  ],
+  "objects": [
+    {
+      "kind": "concrete_barrier",
+      "rot": 0,
+      "cells": [
+        {
+          "x": 4,
+          "y": 6
+        },
+        {
+          "x": 5,
+          "y": 6
+        }
+      ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@ class_name ZZAppUI
 
 signal continue_pressed(nick: String)
 signal find_match_pressed
+signal find_bot_pressed
 signal cancel_match_pressed
 signal end_turn_pressed
 signal undo_pressed
@@ -23,6 +24,7 @@ signal set_level_requested(level: int)
 signal spend_stat_requested(stat: String, delta: int)
 signal sandbox_pressed
 signal sandbox_closed
+signal editor_pressed
 
 const TAB_LOBBY := 0
 const TAB_BATTLE := 1
@@ -90,7 +92,8 @@ const ACTION_DIM := Color(1, 1, 1, 0.45)
 @onready var lobby_ap: Label = $LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox/APLabel
 @onready var lobby_carry: Label = $LobbyScreen/PlayerCard/VBox/InfoMargin/InfoVBox/CarryLabel
 @onready var inventory_btn: Button = $LobbyScreen/PlayerCard/VBox/InventoryBtn
-@onready var find_btn: Button = $LobbyScreen/FindCenter/FindBtn
+@onready var find_btn: Button = $LobbyScreen/FindCenter/FindRow/FindBtn
+@onready var bot_find_btn: Button = $LobbyScreen/FindCenter/FindRow/BotFindBtn
 
 var inventory_ui: ZZInventoryUI
 var sandbox_ui: ZZSandboxUI
@@ -147,7 +150,10 @@ func _ready() -> void:
 	nick_edit.text_submitted.connect(func(_t): _on_continue())
 	if sandbox_btn != null:
 		sandbox_btn.pressed.connect(_on_sandbox_btn)
+	_ensure_editor_btn()
 	find_btn.pressed.connect(_on_find_btn_pressed)
+	if bot_find_btn != null:
+		bot_find_btn.pressed.connect(_on_bot_find_btn_pressed)
 	_setup_lobby_profile_controls()
 	if inventory_btn != null:
 		inventory_btn.pressed.connect(_on_inventory_btn)
@@ -296,6 +302,20 @@ func _ensure_sandbox_ui() -> void:
 	)
 
 
+func _ensure_editor_btn() -> void:
+	if sandbox_btn == null or sandbox_btn.get_parent() == null:
+		return
+	if sandbox_btn.get_parent().get_node_or_null("EditorBtn") != null:
+		return
+	var btn := Button.new()
+	btn.name = "EditorBtn"
+	btn.text = "Редактор карты"
+	btn.custom_minimum_size = Vector2(0, 40)
+	sandbox_btn.get_parent().add_child(btn)
+	sandbox_btn.get_parent().move_child(btn, sandbox_btn.get_index() + 1)
+	btn.pressed.connect(func(): editor_pressed.emit())
+
+
 func _on_sandbox_btn() -> void:
 	sandbox_pressed.emit()
 	show_sandbox()
@@ -405,7 +425,9 @@ func show_lobby() -> void:
 	hide_inventory()
 	lobby_nick.text = player_nick
 	refresh_lobby_stats_from_rules()
-	find_btn.text = "Найти бой"
+	find_btn.text = "Найти бой с игроком"
+	if bot_find_btn != null:
+		bot_find_btn.text = "Найти бой с ботом"
 	set_find_enabled(false)
 	set_room_players([player_nick], [])
 	_apply_social_context(false)
@@ -438,8 +460,12 @@ func show_battle_result(won: bool) -> void:
 func set_find_enabled(enabled: bool) -> void:
 	_searching = false
 	find_btn.disabled = not enabled
+	if bot_find_btn != null:
+		bot_find_btn.disabled = not enabled
 	if enabled:
-		find_btn.text = "Найти бой"
+		find_btn.text = "Найти бой с игроком"
+		if bot_find_btn != null:
+			bot_find_btn.text = "Найти бой с ботом"
 
 
 func set_searching(searching: bool) -> void:
@@ -447,6 +473,8 @@ func set_searching(searching: bool) -> void:
 	if searching:
 		find_btn.disabled = false
 		find_btn.text = "Отменить"
+		if bot_find_btn != null:
+			bot_find_btn.disabled = true
 	else:
 		set_find_enabled(true)
 
@@ -456,6 +484,12 @@ func _on_find_btn_pressed() -> void:
 		cancel_match_pressed.emit()
 	else:
 		find_match_pressed.emit()
+
+
+func _on_bot_find_btn_pressed() -> void:
+	if _searching:
+		return
+	find_bot_pressed.emit()
 
 
 func set_room_players(nicks: Array, matches: Array = []) -> void:
@@ -867,7 +901,7 @@ func _setup_posture_tips() -> void:
 	## Cover open defense shown as уклонение.
 	var dodge_cover := int(round(ZZLos.rule_f("def_cover_open") * 100.0))
 	if dodge_cover <= 0:
-		dodge_cover = 60
+		dodge_cover = 50
 	var sit_acc := int(round(ZZLos.rule_f("hit_pose_bonus_sit") * 100.0))
 	if sit_acc <= 0:
 		sit_acc = 15

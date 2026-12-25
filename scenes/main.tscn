@@ -804,8 +804,12 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="FindBtn" type="Button" parent="UI/LobbyScreen/FindCenter"]
-custom_minimum_size = Vector2(140, 32)
+[node name="FindRow" type="HBoxContainer" parent="UI/LobbyScreen/FindCenter"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="FindBtn" type="Button" parent="UI/LobbyScreen/FindCenter/FindRow"]
+custom_minimum_size = Vector2(168, 32)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
 theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
@@ -817,7 +821,22 @@ theme_override_styles/hover = SubResource("StyleLobbyBtnHover")
 theme_override_styles/pressed = SubResource("StyleLobbyBtnPressed")
 theme_override_styles/disabled = SubResource("StyleLobbyBtnPressed")
 theme_override_styles/focus = SubResource("StyleLobbyBtnHover")
-text = "Найти бой"
+text = "Найти бой с игроком"
+
+[node name="BotFindBtn" type="Button" parent="UI/LobbyScreen/FindCenter/FindRow"]
+custom_minimum_size = Vector2(168, 32)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.93, 0.82, 1)
+theme_override_colors/font_hover_color = Color(1, 0.97, 0.9, 1)
+theme_override_colors/font_pressed_color = Color(0.9, 0.84, 0.72, 1)
+theme_override_colors/font_disabled_color = Color(0.75, 0.68, 0.55, 0.7)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleLobbyBtnNormal")
+theme_override_styles/hover = SubResource("StyleLobbyBtnHover")
+theme_override_styles/pressed = SubResource("StyleLobbyBtnPressed")
+theme_override_styles/disabled = SubResource("StyleLobbyBtnPressed")
+theme_override_styles/focus = SubResource("StyleLobbyBtnHover")
+text = "Найти бой с ботом"
 
 [node name="BattleHud" type="Control" parent="UI"]
 visible = false
