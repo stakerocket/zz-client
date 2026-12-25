@@ -135,6 +135,11 @@ var _anim_crouch_idle: String = ""
 var _anim_crouch_run: String = ""
 var _anim_hide: String = ""
 var _anim_fire: String = ""
+## Sit or run shot: legs keep the posture clip, standing fire pose is copied onto upper bones.
+var _fire_overlay_clip: String = ""
+var _fire_overlay_time: float = 0.0
+var _fire_overlay_len: float = 0.0
+var _fire_overlay_tracks: Dictionary = {}
 var _anim_death_rifle: String = ""
 var _anim_death_plain: String = ""
 var _death_clips: Array[String] = []
@@ -1053,12 +1058,25 @@ func play_reload() -> bool:
 func play_fire() -> void:
 	if is_dead or is_dying:
 		return
-	if _anim == null or _anim_fire == "":
+	var fire_clip := _fire_clip()
+	if _anim == null or fire_clip == "":
 		await get_tree().create_timer(0.15).timeout
 		return
-	var fire_clip := _fire_clip()
 	if fire_clip == "":
 		fire_clip = _idle_clip_for_posture()
+	## Sit and run keep their leg clip. The standing fire clip is only an upper-body overlay.
+	if (posture == "sit" or posture == "run") and fire_clip != _idle_clip_for_posture():
+		_begin_fire_overlay(fire_clip)
+		await get_tree().create_timer(_fire_overlay_len).timeout
+		var still_this_shot := _fire_overlay_clip == fire_clip
+		if still_this_shot:
+			_clear_fire_overlay()
+		if still_this_shot and not is_dead and not is_dying:
+			if is_moving:
+				_play_locomotion()
+			elif posture == "sit" or posture == "run":
+				_play_idle()
+		return
 	_play_clip(fire_clip)
 	await get_tree().create_timer(_anim_length(fire_clip)).timeout
 	## Ход мог сменить клип, пока доигрывал превью-выстрел симуляции.
@@ -1066,6 +1084,81 @@ func play_fire() -> void:
 		return
 	if not is_dead and not is_dying and not is_moving:
 		_play_idle()
+
+
+func _begin_fire_overlay(clip: String) -> void:
+	_fire_overlay_clip = clip
+	_fire_overlay_time = 0.0
+	_fire_overlay_len = maxf(_anim_length(clip), 0.15)
+	_cache_fire_overlay_tracks(clip)
+	if posture == "run" and is_moving:
+		_play_locomotion()
+	elif posture == "sit":
+		var idle := _weapon_crouch_idle_clip()
+		if idle != "" and not _is_playing_anim(idle):
+			_play_clip(idle)
+	elif posture == "run":
+		_play_idle()
+	_apply_fire_overlay_upper()
+
+
+func _clear_fire_overlay() -> void:
+	_fire_overlay_clip = ""
+	_fire_overlay_time = 0.0
+	_fire_overlay_len = 0.0
+	_fire_overlay_tracks.clear()
+
+
+func _cache_fire_overlay_tracks(clip: String) -> void:
+	_fire_overlay_tracks.clear()
+	if _anim == null or _skeleton == null or clip == "":
+		return
+	var anim := _anim.get_animation(clip)
+	if anim == null:
+		return
+	var upper: Dictionary = {}
+	for bone_i in _upper_bones:
+		upper[String(_skeleton.get_bone_name(bone_i))] = bone_i
+	for ti in anim.get_track_count():
+		var bone := _track_bone_name(anim.track_get_path(ti))
+		if bone == "" or not upper.has(bone):
+			continue
+		var bone_i: int = int(upper[bone])
+		if not _fire_overlay_tracks.has(bone_i):
+			_fire_overlay_tracks[bone_i] = {"rot": -1, "pos": -1}
+		var slot: Dictionary = _fire_overlay_tracks[bone_i]
+		var track_type := anim.track_get_type(ti)
+		if track_type == Animation.TYPE_ROTATION_3D:
+			slot["rot"] = ti
+		elif track_type == Animation.TYPE_POSITION_3D:
+			slot["pos"] = ti
+
+
+func _track_bone_name(path: NodePath) -> String:
+	if path.get_subname_count() <= 0:
+		return ""
+	var bone := String(path.get_subname(0))
+	for i in range(1, path.get_subname_count()):
+		bone += ":" + String(path.get_subname(i))
+	return bone
+
+
+func _apply_fire_overlay_upper() -> void:
+	if _fire_overlay_clip == "" or _skeleton == null or _anim == null or is_dead or is_dying:
+		return
+	var anim := _anim.get_animation(_fire_overlay_clip)
+	if anim == null:
+		return
+	var t := clampf(_fire_overlay_time, 0.0, anim.length)
+	for bone_key in _fire_overlay_tracks.keys():
+		var bone_i := int(bone_key)
+		var slot: Dictionary = _fire_overlay_tracks[bone_key]
+		var rot_i := int(slot.get("rot", -1))
+		var pos_i := int(slot.get("pos", -1))
+		if rot_i >= 0:
+			_skeleton.set_bone_pose_rotation(bone_i, anim.rotation_track_interpolate(rot_i, t))
+		if pos_i >= 0:
+			_skeleton.set_bone_pose_position(bone_i, anim.position_track_interpolate(pos_i, t))
 
 
 func _face_toward(world_target: Vector3) -> void:
@@ -1138,6 +1231,9 @@ func _process(delta: float) -> void:
 		_anim.advance(delta)
 		_lock_hips_in_place()
 		_apply_weapon_upper()
+		if _fire_overlay_clip != "":
+			_fire_overlay_time += delta
+			_apply_fire_overlay_upper()
 	_update_held_weapon_visual()
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -1268,7 +1364,7 @@ func snap_to(world_pos: Vector3) -> void:
 	_play_idle()
 
 
-func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: bool = true, owner: int = MOTION_TURN) -> void:
+func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: bool = true, owner: int = MOTION_TURN, duration: float = -1.0) -> void:
 	if is_dead or is_dying:
 		return
 	if motion_owner != MOTION_NONE and motion_owner != owner:
@@ -1281,7 +1377,9 @@ func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: b
 	var target := Vector3(world_pos.x, _feet_y, world_pos.z)
 	_face_toward(target)
 	_play_locomotion()
-	var dur := MOVE_DURATION_RUN if posture == "run" else MOVE_DURATION
+	var dur := duration
+	if dur <= 0.0:
+		dur = MOVE_DURATION_RUN if posture == "run" else MOVE_DURATION
 	var tw := create_tween()
 	_move_tween = tw
 	# Mid-path: linear (no ease restart each hex). Last step: soft ease-out into idle.
@@ -1404,6 +1502,8 @@ func set_posture(value: String) -> void:
 			posture = "run"
 		_:
 			posture = "stand"
+	if posture != "sit" and posture != "run":
+		_clear_fire_overlay()
 	if not is_dying and not is_dead:
 		_apply_posture_visual()
 		if is_moving:
@@ -1439,6 +1539,7 @@ func play_death(death_yaw: float = NAN) -> void:
 		return
 	is_dying = true
 	is_dead = true
+	_clear_fire_overlay()
 	clear_aim_preview()
 	if _move_tween != null and is_instance_valid(_move_tween):
 		_move_tween.kill()

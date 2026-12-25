@@ -1357,10 +1357,13 @@ func _run_timeline_moves(actor_id: String, steps: Array, list: Array, rewound: D
 			var from0 := Vector2i(int(first.get("from_x", 0)), int(first.get("from_y", 0)))
 			uv.position = grid.grid_to_world(from0.x, from0.y)
 			rewound[actor_id] = true
+		## Run steps are shorter than a clock. Stretch them so the clock ends
+		## when the hexes end: otherwise the unit freezes until the next clock.
+		var step_dur := ZZUnitView.MOVE_DURATION / float(steps.size())
 		for i in range(steps.size()):
 			var e: Dictionary = steps[i]
 			var continues := _actor_has_later_move(list, e, actor_id)
-			await _play_move_event(e, not continues)
+			await _play_move_event(e, not continues, step_dur)
 			if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
 				break
 	_move_chain_busy.erase(actor_id)
@@ -1722,7 +1725,7 @@ func _play_move_chain(events: Array, stop_after_last: bool = true) -> void:
 			local_pos = to
 
 
-func _play_move_event(e: Dictionary, stop_at_end: bool = true) -> void:
+func _play_move_event(e: Dictionary, stop_at_end: bool = true, duration: float = -1.0) -> void:
 	if phase != PHASE_TURN:
 		return
 	var actor_id := str(e.get("actor_id", ""))
@@ -1735,7 +1738,7 @@ func _play_move_event(e: Dictionary, stop_at_end: bool = true) -> void:
 	# Avoid micro-snaps between chained steps (planning path is already smooth).
 	if uv.global_position.distance_squared_to(from_w) > 0.0004:
 		uv.position = from_w
-	await uv.animate_move_to(grid.grid_to_world(to.x, to.y), true, stop_at_end, ZZUnitView.MOTION_TURN)
+	await uv.animate_move_to(grid.grid_to_world(to.x, to.y), true, stop_at_end, ZZUnitView.MOTION_TURN, duration)
 	if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
 		return
 	if players.has(actor_id):
