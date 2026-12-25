@@ -1027,12 +1027,16 @@ func _fire_clip() -> String:
 	return _anim_fire
 
 
-func start_reload() -> bool:
+func start_reload(window: float = 0.0) -> bool:
 	if is_dead or is_dying:
 		return false
 	if _anim == null or _weapon_stance != "rifle" or _anim_rifle_reload == "":
 		return false
-	_play_clip(_anim_rifle_reload)
+	var speed := 1.0
+	var natural := reload_clip_length()
+	if window > 0.05 and natural > window:
+		speed = natural / window
+	_anim.play(_anim_rifle_reload, ANIM_BLEND, speed)
 	return true
 
 
@@ -1040,6 +1044,13 @@ func reload_clip_length() -> float:
 	if _anim_rifle_reload == "":
 		return 0.35
 	return maxf(_anim_length(_anim_rifle_reload), 0.35)
+
+
+func reload_play_length(window: float) -> float:
+	var natural := reload_clip_length()
+	if window > 0.05 and natural > window:
+		return window
+	return natural
 
 
 func finish_reload_pose() -> void:

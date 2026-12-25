@@ -44,6 +44,12 @@ signal enemy_dossier_changed(payload: Dictionary)
 var ws: ZZWSClient
 var grid: ZZGridView
 var units_root: Node3D
+const BattlePlanScript := preload("res://scripts/battle/battle_plan.gd")
+const BattleNetScript := preload("res://scripts/battle/battle_net.gd")
+const BattlePlaybackScript := preload("res://scripts/battle/battle_playback.gd")
+var _plan = BattlePlanScript.new()
+var _net = BattleNetScript.new()
+var _playback = BattlePlaybackScript.new()
 
 var local_nick: String = ""
 var your_id: String = ""
@@ -132,6 +138,9 @@ func setup(ws_client: ZZWSClient, grid_view: ZZGridView, units: Node3D) -> void:
 	ws = ws_client
 	grid = grid_view
 	units_root = units
+	_plan.setup(self)
+	_net.setup(self)
+	_playback.setup(self)
 	ws.message_received.connect(_on_message)
 	grid.tile_clicked.connect(_on_tile_clicked)
 	grid.tile_hovered.connect(_on_tile_hovered)
@@ -818,50 +827,7 @@ func _process(delta: float) -> void:
 
 
 func _on_message(data: Dictionary) -> void:
-	var t: String = str(data.get("type", ""))
-	match t:
-		"lobby_state":
-			_apply_combat_rules(data.get("rules", {}))
-			ZZLos.apply_item_catalog(data.get("item_catalog", {}))
-			rules_changed.emit()
-			room_players_changed.emit(_as_array(data.get("players", [])), _as_array(data.get("matches", [])))
-			if _join_waiting:
-				_join_ok = true
-				_join_waiting = false
-		"inventory_state":
-			_apply_quick_from_payload(data)
-			inventory_state_received.emit(data)
-		"chat":
-			var ch := str(data.get("channel", "lobby"))
-			if ch != "battle":
-				ch = "lobby"
-			chat_received.emit(str(data.get("nick", "?")), str(data.get("text", "")), ch)
-		"queued":
-			pass
-		"queue_left":
-			queue_left.emit()
-		"battle_start":
-			_apply_battle_start(data)
-		"turn_timeout":
-			# Server timer fired — send whatever was planned before grace empty-fill.
-			if not _end_turn_sent and not input_locked:
-				_commit_end_turn()
-		"turn_resolving":
-			_enter_turn()
-		"battle_state":
-			_resolve_queue.append({"kind": "state", "data": data})
-		"battle_end":
-			_resolve_queue.append({"kind": "end", "data": data})
-		"error":
-			var err_msg := str(data.get("message", "Ошибка сервера"))
-			if _join_waiting:
-				_join_ok = false
-				_join_waiting = false
-				last_connect_error = err_msg
-		"pong":
-			pass
-		_:
-			pass
+	_net.on_message(data)
 
 
 func _pump_resolve_queue() -> void:
@@ -903,6 +869,8 @@ func _run_resolve(item: Dictionary) -> void:
 	if phase != PHASE_TURN:
 		_enter_turn()
 	await _play_events(events)
+	if kind != "end" and ws != null and ws.is_open():
+		ws.send_dict(ZZProtocol.playback_done(incoming_turn))
 	if kind == "end":
 		in_battle = false
 		phase = PHASE_SIMULATION
@@ -1139,661 +1107,13 @@ func _refresh_unit_outlines() -> void:
 
 
 func _play_events(events: Variant) -> void:
-	if grid != null:
-		grid.clear_unit_outlines()
-	var list: Array = _as_array(events)
-	if list.is_empty():
-		return
-	_timeline_jobs = 0
-	_shot_fx_pending = 0
-	_move_chain_busy.clear()
-	var max_clock := 1
-	for ev in list:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		max_clock = maxi(max_clock, int(e.get("clock", 1)))
-		max_clock = maxi(max_clock, _event_start_clock(e))
-	var rewound: Dictionary = {}
-	for clock in range(1, max_clock + 1):
-		var clock_started := Time.get_ticks_msec()
-		_start_timeline_clock(list, clock, rewound)
-		await _await_clock_shots(list, clock)
-		var elapsed_ms := Time.get_ticks_msec() - clock_started
-		var remain_ms := int(round(ZZUnitView.MOVE_DURATION * 1000.0)) - elapsed_ms
-		if remain_ms > 0:
-			await get_tree().create_timer(float(remain_ms) / 1000.0).timeout
-		_finish_timeline_clock(list, clock)
-		await _await_move_chains()
-	await _await_timeline_tail()
-
-
-func _event_start_clock(e: Dictionary) -> int:
-	var start_clock := int(e.get("start_clock", 0))
-	if start_clock > 0:
-		return start_clock
-	return maxi(1, int(e.get("clock", 1)))
-
-
-func _start_timeline_clock(list: Array, clock: int, rewound: Dictionary) -> void:
-	var moves_by_actor: Dictionary = {}
-	for ev in list:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		var t := str(e.get("type", ""))
-		if _is_shot_type(t):
-			if int(e.get("clock", 0)) == clock:
-				_launch_shoot_fx(e)
-			continue
-		if _event_start_clock(e) != clock:
-			continue
-		if t == "move":
-			var aid := str(e.get("actor_id", ""))
-			if not moves_by_actor.has(aid):
-				moves_by_actor[aid] = []
-			(moves_by_actor[aid] as Array).append(e)
-			continue
-		_start_timeline_action(e)
-	for aid in moves_by_actor.keys():
-		_run_timeline_moves(str(aid), moves_by_actor[aid], list, rewound)
-
-
-func _start_timeline_action(e: Dictionary) -> void:
-	match str(e.get("type", "")):
-		"reload":
-			_start_reload_clip(e)
-		"medkit":
-			_start_medkit_fx(e)
-		"posture":
-			_apply_posture_now(e)
-		"switch_weapon":
-			_apply_switch_weapon_now(e)
-		_:
-			pass
-
-
-func _finish_timeline_clock(list: Array, clock: int) -> void:
-	for ev in list:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		if int(e.get("clock", 0)) != clock:
-			continue
-		var t := str(e.get("type", ""))
-		if t == "reload":
-			_apply_ammo_after_event(str(e.get("actor_id", "")), e)
-		elif t == "medkit":
-			_finish_medkit_event(e)
-		elif _is_shot_type(t):
-			_finish_shot_event(e)
-
-
-func _await_clock_shots(list: Array, clock: int) -> void:
-	var waiting := false
-	for ev in list:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		if _is_shot_type(str(e.get("type", ""))) and int(e.get("clock", 0)) == clock:
-			waiting = true
-			break
-	if not waiting:
-		return
-	while _shot_fx_pending > 0:
-		await get_tree().process_frame
-
-
-func _await_move_chains() -> void:
-	while not _move_chain_busy.is_empty():
-		await get_tree().process_frame
-
-
-func _await_timeline_tail() -> void:
-	while _timeline_jobs > 0 or _shot_fx_pending > 0:
-		await get_tree().process_frame
-	for pid in unit_nodes.keys():
-		var uv: ZZUnitView = unit_nodes[pid]
-		if uv != null and is_instance_valid(uv) and uv.is_dying:
-			while is_instance_valid(uv) and uv.is_dying:
-				await get_tree().process_frame
-
-
-func _start_reload_clip(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	if actor_id != your_id:
-		Sfx.play_reload()
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	_timeline_jobs += 1
-	_run_reload_clip_tail(uv)
-
-
-func _run_reload_clip_tail(uv: ZZUnitView) -> void:
-	var wait_s := 0.35
-	if uv != null and is_instance_valid(uv) and uv.start_reload():
-		wait_s = uv.reload_clip_length()
-	await get_tree().create_timer(wait_s).timeout
-	if uv != null and is_instance_valid(uv):
-		uv.finish_reload_pose()
-	_timeline_jobs = maxi(0, _timeline_jobs - 1)
-
-
-func _start_medkit_fx(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv != null and is_instance_valid(uv):
-		uv.begin_heal()
-
-
-func _finish_medkit_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var heal := int(e.get("heal", 0))
-	var hp_after := int(e.get("hp_after", 0))
-	var medkits_after := int(e.get("medkits_after", 0))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv != null and is_instance_valid(uv):
-		uv.finish_heal(heal, hp_after)
-	if players.has(actor_id):
-		players[actor_id]["hp"] = hp_after
-		players[actor_id]["medkits"] = medkits_after
-	if actor_id == your_id:
-		local_hp = hp_after
-		local_medkits = medkits_after
-		_turn_start_medkits = medkits_after
-		hp_changed.emit(local_hp)
-		medkits_changed.emit(local_medkits)
-
-
-func _apply_posture_now(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var posture := str(e.get("posture", "stand"))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv != null and is_instance_valid(uv):
-		uv.set_posture(posture)
-	if players.has(actor_id):
-		players[actor_id]["posture"] = posture
-	if actor_id == your_id:
-		local_posture = posture
-
-
-func _apply_switch_weapon_now(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var idx := int(e.get("weapon_index", 0))
-	var wid := str(e.get("weapon_id", ""))
-	if players.has(actor_id):
-		players[actor_id]["active_weapon_idx"] = idx
-		if wid != "":
-			var w: Variant = players[actor_id].get("weapon", {})
-			if typeof(w) == TYPE_DICTIONARY:
-				w["id"] = wid
-			players[actor_id]["weapon"] = w
-	if actor_id == your_id:
-		_apply_ammo_after_event(actor_id, e)
-		if idx >= 0 and idx < local_weapons.size():
-			local_active_weapon_idx = idx
-			var slot: Dictionary = local_weapons[idx]
-			if wid != "":
-				slot["id"] = wid
-			if e.has("ammo_in_mag_after"):
-				slot["ammo_in_mag"] = int(e.get("ammo_in_mag_after", 0))
-				slot["ammo_reserve"] = int(e.get("ammo_reserve_after", 0))
-			_apply_active_weapon_stats(slot)
-			weapons_changed.emit(local_weapons, local_active_weapon_idx)
-	if actor_id != your_id:
-		Sfx.play_weapon_switch()
-	_sync_unit_held_weapon(actor_id)
-
-
-func _run_timeline_moves(actor_id: String, steps: Array, list: Array, rewound: Dictionary) -> void:
-	_timeline_jobs += 1
-	## Next clock must not kill the tween that is still finishing this hex.
-	while bool(_move_chain_busy.get(actor_id, false)):
-		await get_tree().process_frame
-	_move_chain_busy[actor_id] = true
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv != null and is_instance_valid(uv) and not uv.is_dead and not uv.is_dying:
-		if not rewound.has(actor_id) and not steps.is_empty():
-			var first: Dictionary = steps[0]
-			var from0 := Vector2i(int(first.get("from_x", 0)), int(first.get("from_y", 0)))
-			uv.position = grid.grid_to_world(from0.x, from0.y)
-			rewound[actor_id] = true
-		## Run steps are shorter than a clock. Stretch them so the clock ends
-		## when the hexes end: otherwise the unit freezes until the next clock.
-		var step_dur := ZZUnitView.MOVE_DURATION / float(steps.size())
-		for i in range(steps.size()):
-			var e: Dictionary = steps[i]
-			var continues := _actor_has_later_move(list, e, actor_id)
-			await _play_move_event(e, not continues, step_dur)
-			if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
-				break
-	_move_chain_busy.erase(actor_id)
-	_timeline_jobs = maxi(0, _timeline_jobs - 1)
-
-
-func _actor_has_later_move(list: Array, current: Dictionary, actor_id: String) -> bool:
-	var seen := false
-	var current_clock := int(current.get("clock", 0))
-	var current_to := Vector2i(int(current.get("to_x", 0)), int(current.get("to_y", 0)))
-	for ev in list:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		if (
-			not seen
-			and str(e.get("actor_id", "")) == actor_id
-			and str(e.get("type", "")) == "move"
-			and int(e.get("clock", 0)) == current_clock
-			and int(e.get("to_x", 0)) == current_to.x
-			and int(e.get("to_y", 0)) == current_to.y
-		):
-			seen = true
-			continue
-		if not seen:
-			continue
-		if str(e.get("actor_id", "")) != actor_id:
-			continue
-		return str(e.get("type", "")) == "move"
-	return false
-
-
-func _is_solo_actor_move_group(group: Array) -> bool:
-	## True if every event is a move by the same actor (1+ steps; run free-steps share clock).
-	if group.is_empty():
-		return false
-	var actor_id := ""
-	for ev in group:
-		if typeof(ev) != TYPE_DICTIONARY:
-			return false
-		var e: Dictionary = ev
-		if str(e.get("type", "")) != "move":
-			return false
-		var aid := str(e.get("actor_id", ""))
-		if actor_id == "":
-			actor_id = aid
-		elif aid != actor_id:
-			return false
-	return actor_id != ""
-
-
-func _actor_move_continues(groups: Array, gi: int, actor_id: String) -> bool:
-	for j in range(gi + 1, groups.size()):
-		var g: Array = groups[j]
-		for ev in g:
-			if typeof(ev) != TYPE_DICTIONARY:
-				continue
-			var e: Dictionary = ev
-			var t := str(e.get("type", ""))
-			if t == "move" and str(e.get("actor_id", "")) == actor_id:
-				return true
-			# Any other action by this actor breaks the run streak.
-			if str(e.get("actor_id", "")) == actor_id and t != "move":
-				return false
-	return false
+	await _playback.play_events(events)
 
 
 func _as_array(value: Variant) -> Array:
 	if typeof(value) == TYPE_ARRAY:
 		return value
 	return []
-
-
-func _group_events_by_clock(list: Array) -> Array:
-	var groups: Array = []
-	var current_clock := -999999
-	var current: Array = []
-	for ev in list:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		var clock := int(e.get("clock", 0))
-		if current.is_empty() or clock != current_clock:
-			if not current.is_empty():
-				groups.append(current)
-			current = [e]
-			current_clock = clock
-		else:
-			current.append(e)
-	if not current.is_empty():
-		groups.append(current)
-	return groups
-
-
-func _group_clock(group: Array) -> int:
-	for ev in group:
-		if typeof(ev) == TYPE_DICTIONARY:
-			return int((ev as Dictionary).get("clock", 0))
-	return 0
-
-
-func _is_shot_type(t: String) -> bool:
-	return t == "shoot" or t == "burst" or t == "duplet"
-
-
-func _wait_for_shot_clock(clock: int) -> void:
-	if _prev_shot_clock < 0:
-		return
-	var gap := clock - _prev_shot_clock
-	if gap <= 0:
-		return
-	var need_ms := int(round(float(gap) * ZZUnitView.MOVE_DURATION * 1000.0))
-	var elapsed := Time.get_ticks_msec() - _prev_shot_start_msec
-	var remain_ms := need_ms - elapsed
-	if remain_ms > 0:
-		await get_tree().create_timer(float(remain_ms) / 1000.0).timeout
-
-
-func _play_event_group(group: Array, groups: Array = [], gi: int = 0) -> void:
-	if group.is_empty():
-		return
-	# Same clock follows server order: moves, then other actions, then simultaneous shots.
-	var move_by_actor: Dictionary = {}
-	var postures: Array = []
-	var switches: Array = []
-	var medkits: Array = []
-	var reloads: Array = []
-	var shots: Array = []
-	var rest: Array = []
-	for ev in group:
-		if typeof(ev) != TYPE_DICTIONARY:
-			continue
-		var e: Dictionary = ev
-		var t := str(e.get("type", ""))
-		if t == "move":
-			var aid := str(e.get("actor_id", ""))
-			if not move_by_actor.has(aid):
-				move_by_actor[aid] = []
-			(move_by_actor[aid] as Array).append(e)
-		elif t == "posture":
-			postures.append(e)
-		elif t == "switch_weapon":
-			switches.append(e)
-		elif t == "medkit":
-			medkits.append(e)
-		elif t == "reload":
-			reloads.append(e)
-		elif _is_shot_type(t):
-			shots.append(e)
-		else:
-			rest.append(e)
-	await _play_moves_parallel(move_by_actor, groups, gi)
-	await _play_events_parallel(postures, groups, gi)
-	await _play_events_parallel(switches, groups, gi)
-	await _play_events_parallel(medkits, groups, gi)
-	await _play_events_parallel(reloads, groups, gi)
-	await _play_events_parallel(rest, groups, gi)
-	if shots.is_empty():
-		return
-	await _wait_for_shot_clock(_group_clock(group))
-	_prev_shot_clock = _group_clock(group)
-	_prev_shot_start_msec = Time.get_ticks_msec()
-	for e in shots:
-		_launch_shoot_fx(e)
-	await _await_shot_fx()
-
-
-func _play_moves_parallel(move_by_actor: Dictionary, groups: Array, gi: int) -> void:
-	if move_by_actor.is_empty():
-		return
-	if move_by_actor.size() == 1:
-		for aid in move_by_actor.keys():
-			await _play_move_chain_for_group(move_by_actor[aid], groups, gi)
-		return
-	var pending := {"n": move_by_actor.size()}
-	for aid in move_by_actor.keys():
-		_play_move_chain_parallel(move_by_actor[aid], pending, groups, gi)
-	while int(pending.n) > 0:
-		await get_tree().process_frame
-
-
-func _play_events_parallel(events: Array, groups: Array, gi: int) -> void:
-	if events.is_empty():
-		return
-	if events.size() == 1:
-		await _play_one_event(events[0], groups, gi)
-		return
-	var pending := {"n": events.size()}
-	for e in events:
-		_play_one_event_parallel(e, pending, groups, gi)
-	while int(pending.n) > 0:
-		await get_tree().process_frame
-
-
-func _play_move_chain_parallel(moves: Array, pending: Dictionary, groups: Array = [], gi: int = 0) -> void:
-	await _play_move_chain_for_group(moves, groups, gi)
-	pending.n = int(pending.n) - 1
-
-
-func _play_move_chain_for_group(moves: Array, groups: Array = [], gi: int = 0) -> void:
-	if moves.is_empty():
-		return
-	var actor_id := str(moves[0].get("actor_id", ""))
-	var continues := false
-	if not groups.is_empty():
-		continues = _actor_move_continues(groups, gi, actor_id)
-	await _play_move_chain(moves, not continues)
-
-
-func _play_one_event_parallel(e: Dictionary, pending: Dictionary, groups: Array = [], gi: int = 0) -> void:
-	await _play_one_event(e, groups, gi)
-	pending.n = int(pending.n) - 1
-
-
-func _play_one_event(e: Dictionary, groups: Array = [], gi: int = 0) -> void:
-	match str(e.get("type", "")):
-		"move":
-			var actor_id := str(e.get("actor_id", ""))
-			var stop_at_end := true
-			if not groups.is_empty():
-				stop_at_end = not _actor_move_continues(groups, gi, actor_id)
-			await _play_move_event(e, stop_at_end)
-		"posture":
-			await _play_posture_event(e)
-		"medkit":
-			await _play_medkit_event(e)
-		"reload":
-			await _play_reload_event(e)
-		"switch_weapon":
-			await _play_switch_weapon_event(e)
-		"inventory":
-			pass
-		"equip", "unequip", "select_ammo":
-			# Loadout already applied optimistically while planning; final sync via state.
-			pass
-		"shoot", "burst", "duplet":
-			await _wait_for_shot_clock(int(e.get("clock", 0)))
-			_prev_shot_clock = int(e.get("clock", 0))
-			_prev_shot_start_msec = Time.get_ticks_msec()
-			_launch_shoot_fx(e)
-			await _await_shot_fx()
-		_:
-			pass
-
-
-func _launch_shoot_fx(e: Dictionary) -> void:
-	_shot_fx_pending += 1
-	_run_shoot_fx(e)
-
-
-func _run_shoot_fx(e: Dictionary) -> void:
-	await _play_shoot_event(e)
-	_shot_fx_pending = maxi(0, _shot_fx_pending - 1)
-
-
-func _await_shot_fx() -> void:
-	while _shot_fx_pending > 0:
-		await get_tree().process_frame
-
-
-func _play_switch_weapon_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var idx := int(e.get("weapon_index", 0))
-	var wid := str(e.get("weapon_id", ""))
-	if players.has(actor_id):
-		players[actor_id]["active_weapon_idx"] = idx
-		if wid != "":
-			var w: Variant = players[actor_id].get("weapon", {})
-			if typeof(w) == TYPE_DICTIONARY:
-				w["id"] = wid
-			players[actor_id]["weapon"] = w
-	if actor_id == your_id:
-		_apply_ammo_after_event(actor_id, e)
-		if idx >= 0 and idx < local_weapons.size():
-			local_active_weapon_idx = idx
-			var slot: Dictionary = local_weapons[idx]
-			if wid != "":
-				slot["id"] = wid
-			if e.has("ammo_in_mag_after"):
-				slot["ammo_in_mag"] = int(e.get("ammo_in_mag_after", 0))
-				slot["ammo_reserve"] = int(e.get("ammo_reserve_after", 0))
-			_apply_active_weapon_stats(slot)
-			weapons_changed.emit(local_weapons, local_active_weapon_idx)
-	if actor_id != your_id:
-		Sfx.play_weapon_switch()
-	_sync_unit_held_weapon(actor_id)
-	await get_tree().create_timer(0.25).timeout
-
-
-func _play_reload_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	_apply_ammo_after_event(actor_id, e)
-	## Local already heard SFX on ПКМ queue; opponents hear it on resolve.
-	if actor_id != your_id:
-		Sfx.play_reload()
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	var played := false
-	if uv != null and is_instance_valid(uv):
-		played = await uv.play_reload()
-	if not played:
-		await get_tree().create_timer(0.35).timeout
-
-
-func _play_medkit_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var heal := int(e.get("heal", 0))
-	var hp_after := int(e.get("hp_after", 0))
-	var medkits_after := int(e.get("medkits_after", 0))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv != null and is_instance_valid(uv):
-		await uv.apply_heal(heal, hp_after)
-	if players.has(actor_id):
-		players[actor_id]["hp"] = hp_after
-		players[actor_id]["medkits"] = medkits_after
-	if actor_id == your_id:
-		local_hp = hp_after
-		local_medkits = medkits_after
-		_turn_start_medkits = medkits_after
-		hp_changed.emit(local_hp)
-		medkits_changed.emit(local_medkits)
-	await get_tree().create_timer(0.35).timeout
-
-
-func _play_posture_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var posture := str(e.get("posture", "stand"))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv != null and is_instance_valid(uv):
-		uv.set_posture(posture)
-	if players.has(actor_id):
-		players[actor_id]["posture"] = posture
-	if actor_id == your_id:
-		local_posture = posture
-	await get_tree().create_timer(0.12).timeout
-
-
-func _play_move_chain(events: Array, stop_after_last: bool = true) -> void:
-	if events.is_empty():
-		return
-	var first: Dictionary = events[0]
-	var actor_id := str(first.get("actor_id", ""))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv == null or not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
-		return
-	var from0 := Vector2i(int(first.get("from_x", 0)), int(first.get("from_y", 0)))
-	# Rewind once to path start (local prediction already finished at destination).
-	uv.position = grid.grid_to_world(from0.x, from0.y)
-	for i in range(events.size()):
-		var e: Dictionary = events[i]
-		var to := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
-		var stop_at_end := stop_after_last and i == events.size() - 1
-		await uv.animate_move_to(grid.grid_to_world(to.x, to.y), true, stop_at_end, ZZUnitView.MOTION_TURN)
-		if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
-			return
-		if players.has(actor_id):
-			players[actor_id]["x"] = to.x
-			players[actor_id]["y"] = to.y
-		if actor_id == your_id:
-			local_pos = to
-
-
-func _play_move_event(e: Dictionary, stop_at_end: bool = true, duration: float = -1.0) -> void:
-	if phase != PHASE_TURN:
-		return
-	var actor_id := str(e.get("actor_id", ""))
-	var uv: ZZUnitView = unit_nodes.get(actor_id)
-	if uv == null or not is_instance_valid(uv):
-		return
-	var from := Vector2i(int(e.get("from_x", 0)), int(e.get("from_y", 0)))
-	var to := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
-	var from_w := grid.grid_to_world(from.x, from.y)
-	# Avoid micro-snaps between chained steps (planning path is already smooth).
-	if uv.global_position.distance_squared_to(from_w) > 0.0004:
-		uv.position = from_w
-	await uv.animate_move_to(grid.grid_to_world(to.x, to.y), true, stop_at_end, ZZUnitView.MOTION_TURN, duration)
-	if not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
-		return
-	if players.has(actor_id):
-		players[actor_id]["x"] = to.x
-		players[actor_id]["y"] = to.y
-	if actor_id == your_id:
-		local_pos = to
-
-
-func _play_shoot_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var target_id := str(e.get("target_id", ""))
-	_apply_ammo_after_event(actor_id, e)
-	var actor: ZZUnitView = unit_nodes.get(actor_id)
-	if actor == null or not is_instance_valid(actor):
-		return
-	var impact_cell := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
-	var hit_wall := bool(e.get("hit_wall", false))
-	actor.face_world(grid.grid_to_world(impact_cell.x, impact_cell.y))
-	# Fire pose + bolt slightly overlap for snappier feedback.
-	actor.play_fire()
-	var act_type := str(e.get("type", "shoot"))
-	var weapon_id := str(e.get("weapon_id", ""))
-	var rounds := int(e.get("rounds", 0))
-	var hits_preview: Variant = e.get("hits", [])
-	if rounds <= 0 and typeof(hits_preview) == TYPE_ARRAY:
-		rounds = (hits_preview as Array).size()
-	if rounds <= 0:
-		rounds = 1
-	## Burst: one gunshot SFX per cartridge (also on miss/wall — fire still happened).
-	var shot_gap := 0.075 if act_type == "burst" else (0.04 if act_type == "duplet" else 0.0)
-	for i in range(rounds):
-		Sfx.play_shoot(weapon_id, act_type)
-		if shot_gap > 0.0 and i < rounds - 1:
-			await get_tree().create_timer(shot_gap).timeout
-	await get_tree().create_timer(0.08).timeout
-	var muzzle := _unit_muzzle(actor)
-	e["_fx_muzzle"] = muzzle
-	var tracer_end := _shot_impact_at(impact_cell, muzzle, target_id, hit_wall)
-	await _fly_projectile(muzzle, tracer_end, actor.color)
-
-
-func _finish_shot_event(e: Dictionary) -> void:
-	var actor_id := str(e.get("actor_id", ""))
-	var actor: ZZUnitView = unit_nodes.get(actor_id)
-	var muzzle := _unit_muzzle(actor)
-	if e.has("_fx_muzzle") and typeof(e.get("_fx_muzzle")) == TYPE_VECTOR3:
-		muzzle = e.get("_fx_muzzle")
-	if bool(e.get("hit_wall", false)):
-		Sfx.play_hit_wall()
-		var impact_cell := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
-		var wall_hit := grid.grid_to_world(impact_cell.x, impact_cell.y) + Vector3(0, 1.4, 0)
-		_wall_burst_at(wall_hit, wall_hit - muzzle, false, impact_cell)
-		return
-	_present_shot_result_now(e, muzzle)
 
 
 func _present_shot_result_now(e: Dictionary, from: Vector3) -> void:
@@ -2416,11 +1736,18 @@ func _try_show_enemy_aim(g: Vector2i) -> bool:
 		fire_ap = int(_active_weapon_dict().get("burst_ap", 0))
 	elif fire_mode == "duplet":
 		fire_ap = int(_active_weapon_dict().get("duplet_ap", 0))
-	var can_shoot := can_fire_pose and fire_ap > 0 and local_ap >= fire_ap + rise_cost and not blocked
+	var mag_ok := true
+	if fire_mode == "burst" and not melee:
+		var need := maxi(1, int(_active_weapon_dict().get("burst_size", 3)))
+		mag_ok = local_ammo_in_mag >= need
+	var can_shoot := can_fire_pose and fire_ap > 0 and local_ap >= fire_ap + rise_cost and not blocked and mag_ok
+	var chance := float(outcome.get("chance", 0.0))
+	if fire_mode == "burst" and not blocked:
+		chance = maxf(0.0, chance - ZZLos.rule_f("burst_hit_penalty"))
 	## Like 2d: chance label only — no aim ray / reticle.
 	uv.set_aim_preview({
 		"blocked": blocked,
-		"chance": float(outcome.get("chance", 0.0)),
+		"chance": chance,
 		"can_shoot": can_shoot,
 		"melee_reach": melee_reach,
 	})
@@ -2634,25 +1961,7 @@ func _run_step_cost(streak: int) -> int:
 
 
 func _run_streak_in_queue() -> int:
-	# Trailing consecutive moves while posture is run at that point in the plan.
-	var streak := 0
-	var posture := _turn_start_posture
-	for a in action_queue:
-		if typeof(a) != TYPE_DICTIONARY:
-			continue
-		var act: Dictionary = a
-		match str(act.get("type", "")):
-			"posture":
-				posture = str(act.get("posture", "stand"))
-				streak = 0
-			"move":
-				if posture == "run":
-					streak += 1
-				else:
-					streak = 0
-			_:
-				streak = 0
-	return streak if posture == "run" else 0
+	return _plan.streak_of(action_queue, _turn_start_posture)
 
 
 func _path_steps_to_click(g: Vector2i) -> Array:
@@ -2752,7 +2061,7 @@ func _queue_shoot(target_id: String) -> void:
 		ap_cost = int(w.get("burst_ap", 0))
 		rounds = maxi(1, int(w.get("burst_size", 3)))
 		if not melee and local_ammo_in_mag < rounds:
-			rounds = local_ammo_in_mag
+			return
 		if ap_cost <= 0 or rounds < 1:
 			return
 	elif mode == "duplet":
@@ -2773,7 +2082,7 @@ func _queue_shoot(target_id: String) -> void:
 		local_posture = "sit"
 		_apply_local_posture_visual()
 	var pd: Dictionary = players.get(target_id, {})
-	## Melee: plan even out of range — target may walk in; server skips if still OOR at resolve.
+	## Melee: plan even out of range — target may walk in; OOR at resolve still spends AP.
 	var outcome := _evaluate_shot_at(local_pos, local_posture, pd)
 	match mode:
 		"burst":
@@ -2816,114 +2125,13 @@ func _yaw_toward_target(from_pos: Vector2i, target_id: String, fallback_yaw: flo
 func _recompute_local_from_queue() -> void:
 	_cancel_local_path_preview()
 	_clear_preview_projectiles()
-	local_pos = _turn_start_pos
-	local_ap = _turn_start_ap
-	local_posture = _turn_start_posture
-	local_medkits = _turn_start_medkits
-	local_ammo_in_mag = _turn_start_ammo_in_mag
-	local_ammo_reserve = _turn_start_ammo_reserve
-	local_weapons = []
-	for item in _turn_start_weapons:
-		local_weapons.append((item as Dictionary).duplicate())
-	local_active_weapon_idx = _turn_start_active_weapon_idx
-	local_quick = _turn_start_quick.duplicate()
-	_store_local_equipped(_turn_start_equipped.duplicate())
-	if local_active_weapon_idx < local_weapons.size():
-		_apply_active_weapon_stats(local_weapons[local_active_weapon_idx])
+	_plan.apply_queue(action_queue)
 	if unit_nodes.has(your_id):
 		var uv: ZZUnitView = unit_nodes[your_id]
 		if uv != null and is_instance_valid(uv) and not uv.is_dead:
 			uv.snap_to(grid.grid_to_world(local_pos.x, local_pos.y))
-			uv.set_facing_yaw(_turn_start_yaw)
+			uv.set_facing_yaw(_plan.yaw)
 			uv.set_posture(local_posture)
-	var sim_yaw := _turn_start_yaw
-	var run_streak := 0
-	for a in action_queue:
-		if typeof(a) != TYPE_DICTIONARY:
-			continue
-		var act: Dictionary = a
-		match str(act.get("type", "")):
-			"move":
-				var mcost: int
-				if local_posture == "run":
-					mcost = _run_step_cost(run_streak)
-					run_streak += 1
-				else:
-					mcost = _move_cost_for(local_posture)
-					run_streak = 0
-				var next_pos := Vector2i(int(act.get("x", 0)), int(act.get("y", 0)))
-				if unit_nodes.has(your_id):
-					var face_uv: ZZUnitView = unit_nodes[your_id]
-					if face_uv != null and is_instance_valid(face_uv):
-						sim_yaw = face_uv.yaw_toward(
-							grid.grid_to_world(local_pos.x, local_pos.y),
-							grid.grid_to_world(next_pos.x, next_pos.y)
-						)
-				local_pos = next_pos
-				local_ap -= mcost
-			"shoot":
-				local_ap -= shoot_cost
-				if not _active_weapon_melee():
-					local_ammo_in_mag = maxi(0, local_ammo_in_mag - 1)
-					_sync_active_weapon_ammo_local()
-				sim_yaw = _yaw_toward_target(local_pos, str(act.get("target_id", "")), sim_yaw)
-				run_streak = 0
-			"burst":
-				var bw := _active_weapon_dict()
-				local_ap -= int(bw.get("burst_ap", shoot_cost))
-				var br := maxi(1, int(bw.get("burst_size", 3)))
-				if not _active_weapon_melee():
-					if local_ammo_in_mag < br:
-						br = local_ammo_in_mag
-					local_ammo_in_mag = maxi(0, local_ammo_in_mag - br)
-					_sync_active_weapon_ammo_local()
-				sim_yaw = _yaw_toward_target(local_pos, str(act.get("target_id", "")), sim_yaw)
-				run_streak = 0
-			"duplet":
-				var dw := _active_weapon_dict()
-				local_ap -= int(dw.get("duplet_ap", shoot_cost))
-				if not _active_weapon_melee():
-					local_ammo_in_mag = maxi(0, local_ammo_in_mag - 2)
-					_sync_active_weapon_ammo_local()
-				sim_yaw = _yaw_toward_target(local_pos, str(act.get("target_id", "")), sim_yaw)
-				run_streak = 0
-			"posture":
-				local_posture = str(act.get("posture", "stand"))
-				local_ap -= posture_cost
-				run_streak = 0
-			"medkit":
-				local_ap -= medkit_cost
-				local_medkits = maxi(0, local_medkits - 1)
-				run_streak = 0
-			"reload":
-				local_ap -= reload_cost
-				var after := _sim_reload_ammo(local_ammo_in_mag, local_ammo_reserve)
-				local_ammo_in_mag = after.x
-				local_ammo_reserve = after.y
-				_sync_active_weapon_ammo_local()
-				run_streak = 0
-			"switch_weapon":
-				local_ap -= switch_weapon_cost
-				_apply_local_switch(int(act.get("weapon_index", 0)))
-				run_streak = 0
-			"inventory":
-				local_ap -= inventory_ap_cost
-				run_streak = 0
-			"equip":
-				_apply_local_equip(str(act.get("item_id", "")), str(act.get("slot", "")))
-				run_streak = 0
-			"unequip":
-				_apply_local_unequip(str(act.get("slot", "")))
-				run_streak = 0
-			"select_ammo":
-				_apply_local_select_ammo(str(act.get("item_id", "")))
-				run_streak = 0
-	if unit_nodes.has(your_id):
-		var uv2: ZZUnitView = unit_nodes[your_id]
-		if uv2 != null and is_instance_valid(uv2) and not uv2.is_dead:
-			uv2.snap_to(grid.grid_to_world(local_pos.x, local_pos.y))
-			uv2.set_facing_yaw(sim_yaw)
-			uv2.set_posture(local_posture)
 			_sync_unit_held_weapon(your_id)
 	if grid != null:
 		grid.set_highlight(local_pos if local_pos != _turn_start_pos else Vector2i(-1, -1))
@@ -2936,7 +2144,6 @@ func _recompute_local_from_queue() -> void:
 	quick_changed.emit()
 	_refresh_unit_outlines()
 	_emit_history()
-	# Re-preview last shoot if present.
 	if not action_queue.is_empty():
 		var last: Dictionary = action_queue[action_queue.size() - 1]
 		var last_t := str(last.get("type", ""))
@@ -2947,129 +2154,7 @@ func _recompute_local_from_queue() -> void:
 			_preview_shoot(tid, outcome)
 
 
-func _flush_move_history(lines: Array, move_run: int, move_end: Vector2i, move_ap: int) -> void:
-	if move_run <= 0:
-		return
-	if move_run == 1:
-		lines.append("Ход (%d,%d) · %d ОД" % [move_end.x, move_end.y, move_ap])
-	else:
-		lines.append("Путь → (%d,%d) · %d кл. / %d ОД" % [move_end.x, move_end.y, move_run, move_ap])
-
-
 func _emit_history() -> void:
-	## Keep green reach wash in sync with local AP/pos (2d parity).
 	_refresh_reach_preview()
-	var lines: Array = []
-	var sim_pos := _turn_start_pos
-	var sim_posture := _turn_start_posture
-	var move_run := 0
-	var move_end := sim_pos
-	var move_ap := 0
-	var run_streak := 0
-	for a in action_queue:
-		if typeof(a) != TYPE_DICTIONARY:
-			continue
-		var act: Dictionary = a
-		match str(act.get("type", "")):
-			"move":
-				var step_c: int
-				if sim_posture == "run":
-					step_c = _run_step_cost(run_streak)
-					run_streak += 1
-				else:
-					step_c = _move_cost_for(sim_posture)
-					run_streak = 0
-				sim_pos = Vector2i(int(act.get("x", 0)), int(act.get("y", 0)))
-				move_end = sim_pos
-				move_run += 1
-				move_ap += step_c
-			"shoot", "burst", "duplet":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				var tid := str(act.get("target_id", ""))
-				var nick := str(players.get(tid, {}).get("nick", tid))
-				var tpd: Dictionary = players.get(tid, {})
-				var outcome := _evaluate_shot_at(sim_pos, sim_posture, tpd)
-				var kind := "Выстрел"
-				if str(act.get("type", "")) == "burst":
-					kind = "Очередь"
-				elif str(act.get("type", "")) == "duplet":
-					kind = "Дуплет"
-				if bool(outcome.get("blocked", false)):
-					lines.append("%s → %s (блок)" % [kind, nick])
-				else:
-					var pct := int(round(float(outcome.get("chance", 0.0)) * 100.0))
-					lines.append("%s → %s (%d%%)" % [kind, nick, pct])
-			"posture":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				sim_posture = str(act.get("posture", "stand"))
-				var label := "стоя"
-				if sim_posture == "sit":
-					label = "сидя"
-				elif sim_posture == "cover":
-					label = "укрылся"
-				elif sim_posture == "run":
-					label = "бег"
-				lines.append("Стойка: %s" % label)
-			"medkit":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				lines.append("Аптечка (+%d–%d ХП) · %d ОД" % [medkit_heal_min, medkit_heal_max, medkit_cost])
-			"reload":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				lines.append("Перезарядка · %d ОД" % reload_cost)
-			"switch_weapon":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				var widx := int(act.get("weapon_index", 0))
-				var wname := "оружие"
-				if widx < local_weapons.size() and typeof(local_weapons[widx]) == TYPE_DICTIONARY:
-					var wid := str(local_weapons[widx].get("id", ""))
-					if wid == "glock17":
-						wname = "пистолет"
-					elif wid != "":
-						var def := ZZLos.item_def(wid)
-						wname = str(def.get("name", wid))
-				lines.append("Смена: %s · %d ОД" % [wname, switch_weapon_cost])
-			"inventory":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				lines.append("Инвентарь · %d ОД" % inventory_ap_cost)
-			"equip":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				var eid := str(act.get("item_id", ""))
-				var ename := str(ZZLos.item_def(eid).get("name", eid))
-				lines.append("Экипировка: %s" % ename)
-			"unequip":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				lines.append("Снять: %s" % str(act.get("slot", "")))
-			"select_ammo":
-				_flush_move_history(lines, move_run, move_end, move_ap)
-				move_run = 0
-				move_ap = 0
-				run_streak = 0
-				var aid := str(act.get("item_id", ""))
-				var aname := str(ZZLos.item_def(aid).get("name", aid))
-				lines.append("Патроны: %s" % aname)
-	_flush_move_history(lines, move_run, move_end, move_ap)
-	history_changed.emit(lines)
+	_plan.apply_queue(action_queue)
+	history_changed.emit(_plan.history_lines())

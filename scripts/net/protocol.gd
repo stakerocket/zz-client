@@ -30,6 +30,10 @@ static func end_turn(actions: Array) -> Dictionary:
 	return {"type": "end_turn", "actions": actions}
 
 
+static func playback_done(turn: int) -> Dictionary:
+	return {"type": "playback_done", "turn": int(turn)}
+
+
 static func ping() -> Dictionary:
 	return {"type": "ping"}
 
