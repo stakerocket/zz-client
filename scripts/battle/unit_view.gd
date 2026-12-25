@@ -96,6 +96,11 @@ var color: Color = Color(0.3, 0.65, 0.95)
 var is_dead: bool = false
 var is_dying: bool = false
 var is_moving: bool = false
+## Кто ведёт шаг: симуляция плана или сам ход. Чужой режим твин не трогает.
+const MOTION_NONE := 0
+const MOTION_SIM := 1
+const MOTION_TURN := 2
+var motion_owner: int = MOTION_NONE
 
 var _model_root: Node3D
 var _model: Node3D
@@ -1017,15 +1022,31 @@ func _fire_clip() -> String:
 	return _anim_fire
 
 
-func play_reload() -> bool:
+func start_reload() -> bool:
 	if is_dead or is_dying:
 		return false
 	if _anim == null or _weapon_stance != "rifle" or _anim_rifle_reload == "":
 		return false
 	_play_clip(_anim_rifle_reload)
-	await get_tree().create_timer(_anim_length(_anim_rifle_reload)).timeout
+	return true
+
+
+func reload_clip_length() -> float:
+	if _anim_rifle_reload == "":
+		return 0.35
+	return maxf(_anim_length(_anim_rifle_reload), 0.35)
+
+
+func finish_reload_pose() -> void:
 	if not is_dead and not is_dying and not is_moving:
 		_play_idle()
+
+
+func play_reload() -> bool:
+	if not start_reload():
+		return false
+	await get_tree().create_timer(reload_clip_length()).timeout
+	finish_reload_pose()
 	return true
 
 
@@ -1040,6 +1061,9 @@ func play_fire() -> void:
 		fire_clip = _idle_clip_for_posture()
 	_play_clip(fire_clip)
 	await get_tree().create_timer(_anim_length(fire_clip)).timeout
+	## Ход мог сменить клип, пока доигрывал превью-выстрел симуляции.
+	if not _is_playing_anim(fire_clip):
+		return
 	if not is_dead and not is_dying and not is_moving:
 		_play_idle()
 
@@ -1190,6 +1214,16 @@ func apply_hits(hits: Array, hp_after: int, death_yaw: float = NAN) -> void:
 	set_hp(hp_after, false)
 
 
+func begin_heal() -> void:
+	flash_heal()
+
+
+func finish_heal(heal: int, hp_after: int) -> void:
+	if heal > 0:
+		show_heal_number(heal)
+	set_hp(hp_after, false)
+
+
 func apply_heal(heal: int, hp_after: int) -> void:
 	if heal > 0:
 		show_heal_number(heal)
@@ -1214,6 +1248,16 @@ func flash_heal() -> void:
 	_clear_overlay()
 
 
+func claim_motion(owner: int) -> void:
+	if motion_owner == owner:
+		return
+	if _move_tween != null and is_instance_valid(_move_tween):
+		_move_tween.kill()
+	_move_tween = null
+	is_moving = false
+	motion_owner = owner
+
+
 func snap_to(world_pos: Vector3) -> void:
 	if _move_tween != null and is_instance_valid(_move_tween):
 		_move_tween.kill()
@@ -1224,9 +1268,12 @@ func snap_to(world_pos: Vector3) -> void:
 	_play_idle()
 
 
-func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: bool = true) -> void:
+func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: bool = true, owner: int = MOTION_TURN) -> void:
 	if is_dead or is_dying:
 		return
+	if motion_owner != MOTION_NONE and motion_owner != owner:
+		return
+	motion_owner = owner
 	if _move_tween != null and is_instance_valid(_move_tween):
 		_move_tween.kill()
 	is_moving = true
@@ -1248,6 +1295,8 @@ func animate_move_to(world_pos: Vector3, _with_sfx: bool = false, stop_at_end: b
 			return
 		await get_tree().process_frame
 	if is_dead or is_dying:
+		return
+	if motion_owner != owner:
 		return
 	if _move_tween == tw:
 		position = target

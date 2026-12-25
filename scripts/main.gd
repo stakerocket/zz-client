@@ -65,13 +65,13 @@ func _ready() -> void:
 		ui.append_chat(nick, text, channel)
 	)
 	battle.input_lock_changed.connect(func(locked: bool):
-		var can_plan := not locked and battle.in_battle
+		var can_plan := battle.can_simulate()
 		ui.set_end_enabled(can_plan)
 		ui.set_undo_enabled(can_plan and not battle.action_queue.is_empty())
 		_refresh_consumable_btns()
 	)
 	battle.history_changed.connect(func(_lines: Array):
-		ui.set_undo_enabled(not battle.input_locked and battle.in_battle and not battle.action_queue.is_empty())
+		ui.set_undo_enabled(battle.can_simulate() and not battle.action_queue.is_empty())
 		_refresh_consumable_btns()
 	)
 	battle.ap_changed.connect(func(_v):
@@ -691,7 +691,7 @@ func _ammo_fits_active_weapon(ammo_id: String) -> bool:
 
 
 func _refresh_consumable_btns() -> void:
-	var can_plan := not battle.input_locked and battle.in_battle
+	var can_plan := battle.can_simulate()
 	var ap_medkit := can_plan and battle.local_ap >= battle.medkit_cost
 	var ap_reload := can_plan and battle.local_ap >= battle.reload_cost
 	var ap_switch := can_plan and battle.local_ap >= battle.switch_weapon_cost
