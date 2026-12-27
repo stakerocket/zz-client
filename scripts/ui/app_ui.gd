@@ -1195,7 +1195,37 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 		if empty_col != null:
 			for c in empty_col.get_children():
 				c.queue_free()
+		var unarmed_lbl: Label = btn.get_node_or_null("UnarmedLabel")
+		var fists := ZZLos.unarmed_weapon()
+		var show_fists := slot == 0 and _weapon_slots.is_empty() and not fists.is_empty()
+		if show_fists and unarmed_lbl == null:
+			unarmed_lbl = Label.new()
+			unarmed_lbl.name = "UnarmedLabel"
+			unarmed_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			unarmed_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			unarmed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			unarmed_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			unarmed_lbl.add_theme_font_size_override("font_size", 11)
+			btn.add_child(unarmed_lbl)
+		if unarmed_lbl != null:
+			unarmed_lbl.visible = show_fists
+		if show_fists:
+			unarmed_lbl.text = "Кулаки · %d ОД" % int(fists.get("shoot_ap", 0))
+			btn.tooltip_text = "Удар кулаком\nУрон: %d–%d\nОД: %d" % [int(fists.get("damage_min", 0)), int(fists.get("damage_max", 0)), int(fists.get("shoot_ap", 0))]
+			if tip != null:
+				tip.tip_title = "Удар кулаком"
+				tip.tip_extra = [
+					["Урон", "%d–%d" % [int(fists.get("damage_min", 0)), int(fists.get("damage_max", 0))]],
+					["ОД", str(int(fists.get("shoot_ap", 0)))],
+				]
+		elif tip != null and tip.tip_title == "Удар кулаком":
+			tip.tip_title = ""
 		return
+	var previous_unarmed: Label = btn.get_node_or_null("UnarmedLabel")
+	if previous_unarmed != null:
+		previous_unarmed.visible = false
+	if tip != null and tip.tip_title == "Удар кулаком":
+		tip.tip_title = ""
 	var melee := bool(w.get("melee", false)) or ZZLos.is_melee_weapon(str(w.get("id", "")))
 	var shoot_ap := int(w.get("shoot_ap", _shoot_cost if slot == _active_weapon_idx else 2))
 	var reload_ap := int(w.get("reload_ap", 0))
@@ -1287,7 +1317,12 @@ func _fill_weapon_btn(btn: Button, slot: int) -> void:
 				extra.append(["Перезарядка", reload_hint])
 		if slot == _active_weapon_idx and not melee and (int(w.get("burst_ap", 0)) > 0 or int(w.get("duplet_ap", 0)) > 0):
 			extra.append(["Режим", _fire_mode_hint])
-			extra.append(["Смена режима", "ЛКМ"])
+			var mode_count := 0
+			for key in ["shoot_ap", "burst_ap", "duplet_ap"]:
+				if int(w.get(key, 0)) > 0:
+					mode_count += 1
+			if mode_count > 1:
+				extra.append(["Смена режима", "ЛКМ"])
 		tip.tip_extra = extra
 	btn.tooltip_text = " "  # non-empty → custom tip
 	var col: HBoxContainer = btn.get_node_or_null("AmmoRow/AmmoCol")
@@ -1318,6 +1353,8 @@ func _refresh_weapon_slot_modulate() -> void:
 		reload_btn.disabled = false
 		if _weapon_at(0).is_empty():
 			reload_btn.modulate = empty_col
+			if _weapon_slots.is_empty() and not ZZLos.unarmed_weapon().is_empty():
+				reload_btn.modulate = active_hi
 		else:
 			reload_btn.modulate = active_hi if _active_weapon_idx == 0 else idle_col
 	if _weapon2_btn != null:

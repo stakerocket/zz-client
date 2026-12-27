@@ -2,6 +2,11 @@ extends RefCounted
 
 ## Turn playback. Planning and network stay on the controller.
 var c
+var _timeline: Array = []
+## Latest server result already shown for each unit, to keep HP consistent
+## when an early impact precedes an earlier healing event.
+var _hp_latest: Dictionary = {}
+var _deferred_deaths: Dictionary = {}
 
 func setup(controller) -> void:
 	c = controller
@@ -16,10 +21,19 @@ func play_events(events: Variant) -> void:
 	c._shot_fx_pending = 0
 	c._move_chain_busy.clear()
 	var max_clock := 1
-	for ev in list:
+	_timeline = list
+	_hp_latest.clear()
+	_deferred_deaths.clear()
+	for i in range(list.size()):
+		var ev: Variant = list[i]
 		if typeof(ev) != TYPE_DICTIONARY:
 			continue
 		var e: Dictionary = ev
+		e["_fx_index"] = i
+		e.erase("_fx_result")
+		e.erase("_fx_impact")
+		e.erase("_fx_started")
+		e.erase("_fx_released")
 		max_clock = maxi(max_clock, int(e.get("clock", 1)))
 		max_clock = maxi(max_clock, _event_start_clock(e))
 	var rewound: Dictionary = {}
@@ -54,6 +68,11 @@ func _start_timeline_clock(list: Array, clock: int, rewound: Dictionary) -> void
 			if _shot_fx_clock(e) == clock:
 				_launch_shoot_fx(e)
 			continue
+		if t == "medkit":
+			# Short heal flash starts on the last clock of the medkit action.
+			if maxi(1, int(e.get("clock", _event_start_clock(e)))) == clock:
+				_start_medkit_fx(e)
+			continue
 		if _event_start_clock(e) != clock:
 			continue
 		if t == "move":
@@ -71,8 +90,6 @@ func _start_timeline_action(e: Dictionary) -> void:
 	match str(e.get("type", "")):
 		"reload":
 			_start_reload_clip(e)
-		"medkit":
-			_start_medkit_fx(e)
 		"posture":
 			_apply_posture_now(e)
 		"switch_weapon":
@@ -128,10 +145,8 @@ func _await_timeline_tail() -> void:
 
 
 func _shot_fx_clock(e: Dictionary) -> int:
-	var done := int(e.get("clock", 1))
-	if done <= 1:
-		return 1
-	return done - 1
+	# The server sends the clock on which the attack takes effect.
+	return maxi(1, int(e.get("clock", 1)))
 
 
 func _start_reload_clip(e: Dictionary) -> void:
@@ -166,6 +181,7 @@ func _finish_medkit_event(e: Dictionary) -> void:
 	var hp_after := int(e.get("hp_after", 0))
 	var medkits_after := int(e.get("medkits_after", 0))
 	var uv: ZZUnitView = c.unit_nodes.get(actor_id)
+	hp_after = _consistent_hp(actor_id, e, hp_after)
 	if uv != null and is_instance_valid(uv):
 		uv.finish_heal(heal, hp_after)
 	if c.players.has(actor_id):
@@ -277,12 +293,15 @@ func _is_shot_type(t: String) -> bool:
 
 func _launch_shoot_fx(e: Dictionary) -> void:
 	c._shot_fx_pending += 1
+	e["_fx_started"] = true
 	_run_shoot_fx(e)
 
 
 func _run_shoot_fx(e: Dictionary) -> void:
 	await _play_shoot_event(e)
-	c._shot_fx_pending = maxi(0, c._shot_fx_pending - 1)
+	_release_attack(e)
+	if is_instance_valid(c):
+		c._shot_fx_pending = maxi(0, c._shot_fx_pending - 1)
 
 
 func _await_shot_fx() -> void:
@@ -323,7 +342,20 @@ func _play_shoot_event(e: Dictionary) -> void:
 	var impact_cell := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
 	var hit_wall := bool(e.get("hit_wall", false))
 	actor.face_world(c.grid.grid_to_world(impact_cell.x, impact_cell.y))
-	# Fire pose + bolt slightly overlap for snappier feedback.
+	var attack_weapon := str(e.get("weapon_id", ""))
+	if attack_weapon == "unarmed" or attack_weapon == "knife":
+		var expected_weapon := "" if attack_weapon == "unarmed" else "knife"
+		if actor.held_weapon != expected_weapon:
+			actor.set_held_weapon(expected_weapon)
+		actor.play_punch()
+		await c.get_tree().create_timer(ZZUnitView.PUNCH_IMPACT_TIME).timeout
+		if not is_instance_valid(c) or not c.is_inside_tree():
+			return
+		if is_instance_valid(actor):
+			e["_fx_muzzle"] = actor.punch_world()
+		_release_attack(e)
+		_finish_shot_event(e)
+		return
 	actor.play_fire()
 	var act_type := str(e.get("type", "shoot"))
 	var weapon_id := str(e.get("weapon_id", ""))
@@ -335,29 +367,106 @@ func _play_shoot_event(e: Dictionary) -> void:
 		rounds = 1
 	## Burst: one gunshot SFX per cartridge (also on miss/wall — fire still happened).
 	var shot_gap := 0.075 if act_type == "burst" else (0.04 if act_type == "duplet" else 0.0)
-	for i in range(rounds):
-		Sfx.play_shoot(weapon_id, act_type)
-		if shot_gap > 0.0 and i < rounds - 1:
-			await c.get_tree().create_timer(shot_gap).timeout
-	await c.get_tree().create_timer(0.08).timeout
+	await ZZUnitView.wait_fire_aim(actor)
+	if not is_instance_valid(actor) or not actor.is_inside_tree():
+		return
+	Sfx.play_shoot(weapon_id, act_type)
+	actor.play_muzzle_flash(act_type, false, c.units_root)
+	var sounds := {"done": true}
+	if shot_gap > 0.0 and rounds > 1:
+		sounds["done"] = false
+		_play_remaining_shot_sounds(weapon_id, act_type, rounds, shot_gap, sounds, actor)
 	var muzzle: Vector3 = c._unit_muzzle(actor)
 	e["_fx_muzzle"] = muzzle
 	var tracer_end: Vector3 = c._shot_impact_at(impact_cell, muzzle, target_id, hit_wall)
+	e["_fx_impact"] = tracer_end
+	_release_attack(e)
 	await c._fly_projectile(muzzle, tracer_end, actor.color)
+	if not is_instance_valid(c) or not c.is_inside_tree():
+		return
+	## Show the result when the tracer arrives, without waiting for burst sounds.
+	_finish_shot_event(e)
+	while not sounds["done"]:
+		await c.get_tree().process_frame
+
+
+func _play_remaining_shot_sounds(weapon_id: String, act_type: String, rounds: int, shot_gap: float, sounds: Dictionary, actor: ZZUnitView = null) -> void:
+	for i in range(1, rounds):
+		await c.get_tree().create_timer(shot_gap).timeout
+		Sfx.play_shoot(weapon_id, act_type)
+		if is_instance_valid(c) and is_instance_valid(actor) and actor.is_inside_tree():
+			actor.play_muzzle_flash(act_type, false, c.units_root)
+	sounds["done"] = true
 
 
 func _finish_shot_event(e: Dictionary) -> void:
+	if bool(e.get("_fx_result", false)):
+		return
+	e["_fx_result"] = true
 	var actor_id := str(e.get("actor_id", ""))
 	var actor: ZZUnitView = c.unit_nodes.get(actor_id)
 	var muzzle: Vector3 = c._unit_muzzle(actor)
 	if e.has("_fx_muzzle") and typeof(e.get("_fx_muzzle")) == TYPE_VECTOR3:
 		muzzle = e.get("_fx_muzzle")
 	if bool(e.get("hit_wall", false)):
-		Sfx.play_hit_wall()
 		var impact_cell := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
-		var wall_hit: Vector3 = c.grid.grid_to_world(impact_cell.x, impact_cell.y) + Vector3(0, 1.4, 0)
+		var wall_hit: Vector3
+		if e.has("_fx_impact"):
+			wall_hit = e["_fx_impact"]
+		else:
+			wall_hit = c._shot_impact_at(impact_cell, muzzle, str(e.get("target_id", "")), true)
 		c._wall_burst_at(wall_hit, wall_hit - muzzle, false, impact_cell)
 		return
-	c._present_shot_result_now(e, muzzle)
+	var target_id := str(e.get("target_id", ""))
+	var result := e
+	var hp_after := int(e.get("hp_after", 0))
+	var consistent := _consistent_hp(target_id, e, hp_after)
+	if consistent != hp_after:
+		result = e.duplicate()
+		result["hp_after"] = consistent
+	c._present_shot_result_now(result, muzzle, _has_unreleased_attack(target_id))
+
+
+func _consistent_hp(pid: String, e: Dictionary, hp_after: int) -> int:
+	var idx := int(e.get("_fx_index", -1))
+	if _hp_latest.has(pid):
+		var latest: Dictionary = _hp_latest[pid]
+		if int(latest["index"]) > idx:
+			return int(latest["hp"])
+	_hp_latest[pid] = {"index": idx, "hp": hp_after}
+	return hp_after
+
+
+## Simultaneous attacks still play out before the attacker falls.
+func _has_unreleased_attack(pid: String) -> bool:
+	for ev in _timeline:
+		if typeof(ev) != TYPE_DICTIONARY:
+			continue
+		var other: Dictionary = ev
+		if (
+			_is_shot_type(str(other.get("type", "")))
+			and str(other.get("actor_id", "")) == pid
+			and bool(other.get("_fx_started", false))
+			and not bool(other.get("_fx_released", false))
+		):
+			return true
+	return false
+
+
+func defer_death(pid: String, yaw: float) -> void:
+	_deferred_deaths[pid] = yaw
+
+
+func _release_attack(e: Dictionary) -> void:
+	e["_fx_released"] = true
+	var pid := str(e.get("actor_id", ""))
+	if not _deferred_deaths.has(pid) or _has_unreleased_attack(pid):
+		return
+	var yaw: float = _deferred_deaths[pid]
+	_deferred_deaths.erase(pid)
+	if is_instance_valid(c):
+		var uv: ZZUnitView = c.unit_nodes.get(pid)
+		if uv != null and is_instance_valid(uv):
+			uv.play_death(yaw)
 
 

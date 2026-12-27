@@ -23,6 +23,8 @@ signal tile_hovered(grid_pos: Vector2i)
 
 var _highlight: Vector2i = Vector2i(-1, -1)
 var _walls: Dictionary = {} # "x,y" -> kind string
+var _wall_props: Dictionary = {} # "x,y" -> visual prop node
+var _impact_faces: Dictionary = {} # Mesh instance id -> triangles
 var _path_cells: Array = [] # Vector2i including start
 var _path_ap: int = 0
 var _path_affordable_ap: int = 0
@@ -473,6 +475,129 @@ func obstacle_impact_color(x: int, y: int) -> Color:
 	return _fallback_obstacle_color(wall_kind(x, y))
 
 
+func _impact_mesh_hit(mi: MeshInstance3D, from: Vector3, to: Vector3) -> Variant:
+	var inv := mi.global_transform.affine_inverse()
+	var a := inv * from
+	var b := inv * to
+	var ab := mi.mesh.get_aabb()
+	if not ab.has_point(a) and ab.intersects_segment(a, b) == null:
+		return null
+	var id := mi.mesh.get_instance_id()
+	if not _impact_faces.has(id):
+		_impact_faces[id] = mi.mesh.get_faces()
+	var faces: PackedVector3Array = _impact_faces[id]
+	var best: Variant = null
+	var best_d := INF
+	for i in range(0, faces.size(), 3):
+		var hit: Variant = Geometry3D.segment_intersects_triangle(a, b, faces[i], faces[i + 1], faces[i + 2])
+		if hit != null:
+			var p: Vector3 = hit
+			var d := a.distance_squared_to(p)
+			if d < best_d:
+				best_d = d
+				best = p
+	if best == null:
+		return null
+	return mi.global_transform * (best as Vector3)
+
+
+func _obstacle_segment_hit(meshes: Array[MeshInstance3D], from: Vector3, to: Vector3) -> Variant:
+	var best: Variant = null
+	var best_d := INF
+	for mi in meshes:
+		var hit: Variant = _impact_mesh_hit(mi, from, to)
+		if hit != null:
+			var d := from.distance_squared_to(hit as Vector3)
+			if d < best_d:
+				best_d = d
+				best = hit
+	return best
+
+
+## Point on the near surface of the obstacle, at the desired height or lower.
+func obstacle_impact_point(x: int, y: int, from: Vector3, desired_y: float) -> Vector3:
+	var center := grid_to_world(x, y)
+	var result := Vector3(center.x, desired_y, center.z)
+	var prop := _wall_props.get(ZZLos.wall_key(x, y)) as Node3D
+	if prop == null or not is_instance_valid(prop):
+		return result
+	if prop is MeshInstance3D:
+		# Leftover cell has only a flat pad.
+		result.y = center.y + 0.03
+		return result
+	var meshes: Array[MeshInstance3D] = []
+	if wall_kind(x, y) == "window" and prop.get_child_count() > 0:
+		# The first child is the solid sill below the window opening.
+		meshes.append(prop.get_child(0) as MeshInstance3D)
+	else:
+		for child in prop.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi != null and mi.mesh != null:
+				meshes.append(mi)
+	if meshes.is_empty():
+		return result
+
+	var inv := prop.global_transform.affine_inverse()
+	var bounds := AABB()
+	var has_bounds := false
+	for mi in meshes:
+		var ab: AABB = (inv * mi.global_transform) * mi.mesh.get_aabb()
+		if has_bounds:
+			bounds = bounds.merge(ab)
+		else:
+			bounds = ab
+			has_bounds = true
+
+	var anchor := inv * center
+	var mx := bounds.size.x * 0.2
+	var mz := bounds.size.z * 0.2
+	anchor.x = clampf(anchor.x, bounds.position.x + mx, bounds.end.x - mx)
+	anchor.z = clampf(anchor.z, bounds.position.z + mz, bounds.end.z - mz)
+	var world_anchor := prop.global_transform * anchor
+	var base := (prop.global_transform * bounds.position).y
+	var top := (prop.global_transform * bounds.end).y
+	var down_from := Vector3(world_anchor.x, top + 0.1, world_anchor.z)
+	var down_to := Vector3(world_anchor.x, base - 0.1, world_anchor.z)
+	var vertical: Variant = _obstacle_segment_hit(meshes, down_from, down_to)
+	if vertical != null:
+		top = (vertical as Vector3).y
+
+	var first_y := desired_y
+	if desired_y > top - minf(0.08, (top - base) * 0.2):
+		first_y = lerpf(base, top, 0.8)
+	var heights: Array[float] = [first_y]
+	for fraction in [0.6, 0.4, 0.25]:
+		var h := lerpf(base, top, float(fraction))
+		if h < heights[heights.size() - 1]:
+			heights.append(h)
+
+	for h in heights:
+		var end := Vector3(world_anchor.x, h, world_anchor.z)
+		var dir := end - from
+		if dir.length_squared() < 0.000001:
+			continue
+		dir = dir.normalized()
+		var far := end + dir * (bounds.size.length() + 0.5)
+		var hit: Variant = _obstacle_segment_hit(meshes, from, far)
+		if hit != null:
+			var p: Vector3 = hit
+			# Keep the effect on the side facing the shooter.
+			return p - dir * 0.01
+	# Openings such as doors: try the middle of the same obstacle.
+	var middle := prop.global_transform * bounds.get_center()
+	for fraction in [0.5, 0.25, 0.1]:
+		var h := minf(desired_y, lerpf(base, top, float(fraction)))
+		var end := Vector3(middle.x, h, middle.z)
+		var dir := end - from
+		if dir.length_squared() < 0.000001:
+			continue
+		dir = dir.normalized()
+		var hit: Variant = _obstacle_segment_hit(meshes, from, end + dir * (bounds.size.length() + 0.5))
+		if hit != null:
+			return (hit as Vector3) - dir * 0.01
+	return Vector3(world_anchor.x, heights[0], world_anchor.z)
+
+
 func walls_dict() -> Dictionary:
 	return _walls
 
@@ -759,6 +884,8 @@ func _rebuild_walls() -> void:
 	if _walls_root == null:
 		return
 	## Free immediately so mesh cache does not keep queued-for-delete instances.
+	_wall_props.clear()
+	_impact_faces.clear()
 	while _walls_root.get_child_count() > 0:
 		var old: Node = _walls_root.get_child(0)
 		_walls_root.remove_child(old)
@@ -783,6 +910,7 @@ func _rebuild_walls() -> void:
 		var node := _make_wall_node(kind, x, y)
 		node.position = grid_to_world(x, y)
 		_walls_root.add_child(node)
+		_wall_props[key] = node
 	for kind in prop_cells.keys():
 		var k := str(kind)
 		var want := _prop_kind_footprint(k)
@@ -797,12 +925,17 @@ func _rebuild_walls() -> void:
 				var prop := _spawn_prop_cluster(k, rect)
 				if prop != null:
 					_walls_root.add_child(prop)
+					for rc in rect:
+						var rcell: Vector2i = rc
+						_wall_props[ZZLos.wall_key(rcell.x, rcell.y)] = prop
 			## Cells that still block pathfind but got no mesh → visible pad (no “ghost walls”).
 			for raw in cluster:
 				var cell: Vector2i = raw
 				if covered.has(ZZLos.wall_key(cell.x, cell.y)):
 					continue
-				_walls_root.add_child(_spawn_blocker_pad(cell))
+				var pad := _spawn_blocker_pad(cell)
+				_walls_root.add_child(pad)
+				_wall_props[ZZLos.wall_key(cell.x, cell.y)] = pad
 	_cache_wall_meshes()
 
 

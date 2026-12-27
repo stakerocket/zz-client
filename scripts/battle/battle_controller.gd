@@ -326,7 +326,7 @@ func _apply_local_equip(item_id: String, slot: String) -> void:
 		eq["armor"] = item_id
 		_store_local_equipped(eq)
 	elif slot.begins_with("quick_"):
-		if item_type != "medkit" and item_type != "ammo":
+		if not ZZLos.can_use_quick_slot(item_id):
 			return
 		var qi := int(slot.trim_prefix("quick_"))
 		while local_quick.size() < 4:
@@ -397,6 +397,7 @@ func _rebuild_weapons_from_equipped() -> void:
 				local_active_weapon_idx = i
 				break
 	if local_weapons.is_empty():
+		_apply_unarmed_stats()
 		local_ammo_in_mag = 0
 		local_ammo_reserve = 0
 		weapons_changed.emit(local_weapons, local_active_weapon_idx)
@@ -617,12 +618,31 @@ func request_medkit() -> void:
 		return
 	if local_medkits <= 0:
 		return
-	action_queue.append(ZZProtocol.medkit_action())
+	var act := ZZProtocol.medkit_action()
+	action_queue.append(act)
 	local_ap -= medkit_cost
 	local_medkits -= 1
 	ap_changed.emit(local_ap)
 	medkits_changed.emit(local_medkits)
 	_emit_history()
+	_preview_medkit(act)
+
+
+func _preview_medkit(act: Dictionary) -> void:
+	var uv: ZZUnitView = unit_nodes.get(your_id)
+	if uv == null or not is_instance_valid(uv):
+		return
+	var delay := float(maxi(0, medkit_cost - 1)) * ZZUnitView.MOVE_DURATION
+	if delay > 0.0:
+		await get_tree().create_timer(delay).timeout
+	if phase != PHASE_SIMULATION or not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
+		return
+	if unit_nodes.get(your_id) != uv:
+		return
+	for queued in action_queue:
+		if is_same(queued, act):
+			uv.begin_heal()
+			return
 
 
 func request_reload() -> void:
@@ -690,9 +710,24 @@ func _available_fire_modes() -> Array:
 
 func _active_weapon_dict() -> Dictionary:
 	if local_active_weapon_idx < 0 or local_active_weapon_idx >= local_weapons.size():
-		return {}
+		return ZZLos.unarmed_weapon()
 	var w: Variant = local_weapons[local_active_weapon_idx]
-	return w if typeof(w) == TYPE_DICTIONARY else {}
+	if typeof(w) == TYPE_DICTIONARY and str((w as Dictionary).get("id", "")) != "":
+		return w
+	return ZZLos.unarmed_weapon()
+
+
+func _apply_unarmed_stats() -> void:
+	var w := ZZLos.unarmed_weapon()
+	if not w.is_empty():
+		_apply_active_weapon_stats(w)
+	else:
+		shoot_cost = 0
+		reload_cost = 0
+		local_mag_size = 0
+	if fire_mode != "single":
+		fire_mode = "single"
+		fire_mode_changed.emit(fire_mode)
 
 
 func _active_weapon_melee() -> bool:
@@ -1007,9 +1042,7 @@ func _apply_local_weapon(pd: Dictionary) -> void:
 		weapons_changed.emit(local_weapons, local_active_weapon_idx)
 		_set_ammo_from_weapon(w)
 	else:
-		shoot_cost = 0
-		reload_cost = 0
-		local_mag_size = 0
+		_apply_unarmed_stats()
 		local_ammo_in_mag = 0
 		local_ammo_reserve = 0
 		weapons_changed.emit(local_weapons, local_active_weapon_idx)
@@ -1116,7 +1149,7 @@ func _as_array(value: Variant) -> Array:
 	return []
 
 
-func _present_shot_result_now(e: Dictionary, from: Vector3) -> void:
+func _present_shot_result_now(e: Dictionary, from: Vector3, defer_death: bool = false) -> void:
 	if bool(e.get("hit_wall", false)):
 		return
 	var target_id := str(e.get("target_id", ""))
@@ -1143,7 +1176,10 @@ func _present_shot_result_now(e: Dictionary, from: Vector3) -> void:
 		else:
 			target.apply_hits(hits, hp_after, _death_fall_yaw(target_id, target))
 		if hp_after <= 0:
-			target.play_death(_death_fall_yaw(target_id, target))
+			if defer_death:
+				_playback.defer_death(target_id, _death_fall_yaw(target_id, target))
+			else:
+				target.play_death(_death_fall_yaw(target_id, target))
 	else:
 		target.apply_miss()
 		target.set_hp(hp_after, false)
@@ -1161,7 +1197,7 @@ func _unit_muzzle(uv: ZZUnitView) -> Vector3:
 
 
 func _unit_aim_point(uv: ZZUnitView) -> Vector3:
-	return uv.global_position + Vector3(0, ZZUnitView.CAPSULE_HEIGHT * 0.62, 0)
+	return uv.global_position + Vector3(0, uv.model_settings.chest_height(uv.posture), 0)
 
 
 ## Entry wound: chest height, on the side the tracer arrived from.
@@ -1174,14 +1210,22 @@ func _blood_hit_point(target: ZZUnitView, from: Vector3) -> Vector3:
 	return chest - incoming.normalized() * ZZUnitView.CAPSULE_RADIUS
 
 
-## Tracer stays level with the barrel. Unit shots stop on the model, walls stay on the hex.
+## Tracer flies to the target's chest or to the surface of the obstacle it hits.
 func _shot_impact_at(cell: Vector2i, muzzle: Vector3, target_id: String = "", hit_wall: bool = false) -> Vector3:
 	var impact := grid.grid_to_world(cell.x, cell.y)
-	if not hit_wall and target_id != "":
-		var target: ZZUnitView = unit_nodes.get(target_id)
-		if target != null and is_instance_valid(target):
-			impact = target.global_position
-	impact.y = muzzle.y
+	var target: ZZUnitView = null
+	if target_id != "":
+		target = unit_nodes.get(target_id) as ZZUnitView
+	if target != null and not is_instance_valid(target):
+		target = null
+	if hit_wall:
+		var desired_y := muzzle.y
+		if target != null:
+			desired_y = _unit_aim_point(target).y
+		return grid.obstacle_impact_point(cell.x, cell.y, muzzle, desired_y)
+	if target != null:
+		return _blood_hit_point(target, muzzle)
+	impact.y = impact.y + ZZUnitView.CAPSULE_HEIGHT * 0.62
 	return impact
 
 
@@ -1207,11 +1251,11 @@ func _unit_id_at_screen(screen_pos: Vector2) -> String:
 	var best_id := ""
 	var best_t := INF
 	var pick_r := ZZGridView.HEX_SIZE * 0.9
-	var pick_h := ZZUnitView.CAPSULE_HEIGHT * 0.85
 	for pid in unit_nodes.keys():
 		var uv: ZZUnitView = unit_nodes[pid]
 		if uv == null or not is_instance_valid(uv) or uv.is_dead or uv.is_dying:
 			continue
+		var pick_h := uv.model_settings.height * 0.85
 		var t := _ray_hit_unit_t(origin, dir, uv.global_position, pick_h, pick_r)
 		if t >= 0.0 and t < best_t:
 			best_t = t
@@ -1329,11 +1373,8 @@ func _fly_projectile(from: Vector3, to: Vector3, _tint: Color, preview: bool = f
 	units_root.add_child(bolt)
 	var start := from
 	var end := to
-	## Keep the streak horizontal even if a caller still passes a chest/wall height.
-	end.y = start.y
 	if start.y < 0.12:
 		start.y = 0.12
-		end.y = 0.12
 	## The node is the tail. Stop early so the head, not the tail, arrives at `end`.
 	var delta := end - start
 	var dist := delta.length()
@@ -1352,7 +1393,7 @@ func _fly_projectile(from: Vector3, to: Vector3, _tint: Color, preview: bool = f
 		bolt.queue_free()
 
 
-func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
+func _preview_shoot(target_id: String, outcome: Dictionary, action: String = "shoot", rounds: int = 1) -> void:
 	if phase != PHASE_SIMULATION:
 		return
 	var actor: ZZUnitView = unit_nodes.get(your_id)
@@ -1366,19 +1407,49 @@ func _preview_shoot(target_id: String, outcome: Dictionary) -> void:
 	if hit_wall:
 		impact_cell = outcome.get("wall", Vector2i.ZERO)
 	actor.face_world(grid.grid_to_world(impact_cell.x, impact_cell.y))
+	var attack_weapon := str(_active_weapon_dict().get("id", ""))
+	if attack_weapon == "unarmed" or attack_weapon == "knife":
+		var expected_weapon := "" if attack_weapon == "unarmed" else "knife"
+		if actor.held_weapon != expected_weapon:
+			actor.set_held_weapon(expected_weapon)
+		actor.play_punch()
+		await get_tree().create_timer(ZZUnitView.PUNCH_IMPACT_TIME).timeout
+		if phase != PHASE_SIMULATION or not is_instance_valid(actor):
+			return
+		var punch_dist := ZZLos.hex_distance(local_pos.x, local_pos.y, int(players.get(target_id, {}).get("x", 0)), int(players.get(target_id, {}).get("y", 0)))
+		if not hit_wall and punch_dist <= int(_active_weapon_dict().get("range", 1)) and is_instance_valid(target) and not target.is_dead and not target.is_dying:
+			target.flash_hit()
+		return
 	actor.play_fire()
-	await get_tree().create_timer(0.12).timeout
-	if phase != PHASE_SIMULATION or not is_instance_valid(actor):
+	await ZZUnitView.wait_fire_aim(actor)
+	if phase != PHASE_SIMULATION or not is_instance_valid(actor) or not actor.is_inside_tree():
 		return
 	var muzzle := _unit_muzzle(actor)
 	var tracer_end := _shot_impact_at(impact_cell, muzzle, target_id, hit_wall)
+	actor.play_muzzle_flash(action, true, units_root)
+	if rounds > 1:
+		_preview_remaining_muzzle_flashes(actor, action, rounds)
 	await _fly_projectile(muzzle, tracer_end, actor.color, true)
 	if hit_wall:
-		var wall_hit := grid.grid_to_world(impact_cell.x, impact_cell.y) + Vector3(0, 1.0, 0)
-		_wall_burst_at(wall_hit, wall_hit - muzzle, true, impact_cell)
+		_wall_burst_at(tracer_end, tracer_end - muzzle, true, impact_cell)
 		return
-	if is_instance_valid(target) and not target.is_dead and not target.is_dying:
+	if phase == PHASE_SIMULATION and is_instance_valid(target) and not target.is_dead and not target.is_dying:
 		target.flash_hit()
+
+
+func _preview_remaining_muzzle_flashes(actor: ZZUnitView, action: String, rounds: int) -> void:
+	var gap := 0.075 if action == "burst" else 0.04
+	var initial := actor._muzzle_fx
+	var weapon := actor.held_weapon
+	for i in range(1, rounds):
+		await get_tree().create_timer(gap).timeout
+		if not is_instance_valid(actor) or not actor.is_inside_tree() or phase != PHASE_SIMULATION:
+			return
+		if not is_instance_valid(initial) or initial.is_queued_for_deletion():
+			return
+		if actor._muzzle_fx != initial or actor.held_weapon != weapon:
+			return
+		actor.play_muzzle_flash(action, true, units_root)
 
 
 func spawn_blood_impact(hit_pos: Vector3, shot_dir: Vector3) -> void:
@@ -1458,7 +1529,7 @@ func _apply_state(state: Variant, reset_queue: bool, snap_positions: bool) -> vo
 		var pid := str(pd.get("id", ""))
 		seen[pid] = true
 		players[pid] = pd
-		_ensure_unit(pid, str(pd.get("nick", "?")), idx)
+		_ensure_unit(pid, str(pd.get("nick", "?")), idx, str(pd.get("model_id", "")))
 		var uv: ZZUnitView = unit_nodes[pid]
 		if pd.has("max_hp"):
 			uv.set_max_hp(maxi(1, int(pd.get("max_hp", 100))))
@@ -1556,6 +1627,8 @@ func clear_battle_visuals() -> void:
 	for pid in unit_nodes.keys():
 		var uv: Node = unit_nodes[pid]
 		if is_instance_valid(uv):
+			if uv is ZZUnitView and is_instance_valid(uv._muzzle_fx):
+				uv._muzzle_fx.queue_free()
 			uv.queue_free()
 	unit_nodes.clear()
 	_range_overlay_on = false
@@ -1588,6 +1661,10 @@ func _local_held_weapon_id() -> String:
 	if local_active_weapon_idx >= 0 and local_active_weapon_idx < local_weapons.size():
 		if typeof(local_weapons[local_active_weapon_idx]) == TYPE_DICTIONARY:
 			return str(local_weapons[local_active_weapon_idx].get("id", ""))
+	if local_weapons.is_empty():
+		for a in action_queue:
+			if typeof(a) == TYPE_DICTIONARY and str((a as Dictionary).get("type", "")) == "unequip":
+				return ""
 	if your_id != "" and players.has(your_id) and typeof(players[your_id]) == TYPE_DICTIONARY:
 		return _held_weapon_id_from_player(players[your_id])
 	return ""
@@ -1607,10 +1684,12 @@ func _sync_unit_held_weapon(pid: String) -> void:
 	uv.set_held_weapon(weapon_id)
 
 
-func _ensure_unit(pid: String, nick: String, idx: int) -> void:
+func _ensure_unit(pid: String, nick: String, idx: int, model_id: String = "") -> void:
 	if unit_nodes.has(pid):
 		return
 	var uv := ZZUnitView.new()
+	if model_id != "":
+		uv.model_id = model_id
 	units_root.add_child(uv)
 	var color: Color = _colors[idx % _colors.size()]
 	uv.setup(pid, nick, color)
@@ -1682,7 +1761,7 @@ func _enemy_id_at(g: Vector2i) -> String:
 
 
 func _dossier_anchor(uv: ZZUnitView) -> Vector3:
-	return uv.global_position + Vector3(0, ZZUnitView.CAPSULE_HEIGHT * 0.55, 0)
+	return uv.global_position + Vector3(0, uv.model_settings.height * 0.55, 0)
 
 
 func _try_show_enemy_dossier(g: Vector2i) -> bool:
@@ -2099,7 +2178,7 @@ func _queue_shoot(target_id: String) -> void:
 	ammo_changed.emit(local_ammo_in_mag, local_ammo_reserve)
 	weapons_changed.emit(local_weapons, local_active_weapon_idx)
 	_emit_history()
-	_preview_shoot(target_id, outcome)
+	_preview_shoot(target_id, outcome, mode, rounds)
 
 
 func _apply_local_posture_visual() -> void:
@@ -2151,7 +2230,12 @@ func _recompute_local_from_queue() -> void:
 			var tid := str(last.get("target_id", ""))
 			var tpd: Dictionary = players.get(tid, {})
 			var outcome := _evaluate_shot_at(local_pos, local_posture, tpd)
-			_preview_shoot(tid, outcome)
+			var preview_rounds := 1
+			if last_t == "duplet":
+				preview_rounds = 2
+			elif last_t == "burst":
+				preview_rounds = maxi(1, int(_active_weapon_dict().get("burst_size", 3)))
+			_preview_shoot(tid, outcome, last_t, preview_rounds)
 
 
 func _emit_history() -> void:

@@ -12,7 +12,6 @@ const _FILES := {
 	"shoot_saiga12": "res://assets/sfx/weapon/saiga12_shot.wav",
 	"shoot_uzi": "res://assets/sfx/weapon/uzi_shot.wav",
 	"walk": "res://assets/sfx/walk.wav",
-	"hit_wall": "res://assets/sfx/hit_wall.wav",
 	"miss": "res://assets/sfx/miss.wav",
 	"death": "res://assets/sfx/death.wav",
 	"click": "res://assets/sfx/weapon/click.wav",
@@ -65,10 +64,6 @@ func play_shoot(weapon_id: String = "", _act_type: String = "shoot") -> void:
 func play_walk() -> void:
 	## Footsteps off until a replacement clip is ready.
 	return
-
-
-func play_hit_wall() -> void:
-	play("hit_wall", -3.0)
 
 
 func play_miss() -> void:

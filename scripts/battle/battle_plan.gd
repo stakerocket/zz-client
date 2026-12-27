@@ -26,6 +26,8 @@ func reset_from_turn_start() -> void:
 	host._store_local_equipped(host._turn_start_equipped.duplicate())
 	if host.local_active_weapon_idx < host.local_weapons.size():
 		host._apply_active_weapon_stats(host.local_weapons[host.local_active_weapon_idx])
+	else:
+		host._apply_unarmed_stats()
 	yaw = host._turn_start_yaw
 	streak = 0
 	steps.clear()
@@ -73,6 +75,8 @@ func apply_action(act: Dictionary) -> void:
 			step["move_cost"] = mcost
 			step["pos"] = next_pos
 		"shoot":
+			if str(host._active_weapon_dict().get("id", "")) == "unarmed":
+				step["unarmed"] = true
 			host.local_ap -= host.shoot_cost
 			if not host._active_weapon_melee():
 				host.local_ammo_in_mag = maxi(0, host.local_ammo_in_mag - 1)
@@ -192,6 +196,8 @@ func history_lines() -> Array:
 				var tpd: Dictionary = host.players.get(tid, {})
 				var outcome: Dictionary = host._evaluate_shot_at(step.get("pos", host.local_pos), str(step.get("posture", "stand")), tpd)
 				var label := "Выстрел"
+				if bool(step.get("unarmed", false)):
+					label = "Удар кулаком"
 				if kind == "burst":
 					label = "Очередь"
 				elif kind == "duplet":

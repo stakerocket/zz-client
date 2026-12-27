@@ -17,7 +17,7 @@ const SHELL_H := 360.0
 const GRID_COLS := 4
 const GRID_ROWS := 5
 const LOCKER_COLS := 3
-const AMMO_STACK_QTY := 24
+const AMMO_STACK_QTY := 10
 const CELL_SEP := 3
 ## Equal inset around the item grid (left / right / top). Bottom stays tighter for weight.
 const BAG_PAD := 4
@@ -93,6 +93,7 @@ var _sandbox_holder: Control
 var _sandbox_top: float = -1.0
 ## Left edge of the sandbox column, shared with the action buttons.
 var sandbox_split: float = 0.46
+var sandbox_fit: float = 1.0
 var _dim: ColorRect
 var _close_btn: Button
 var _left_col: VBoxContainer
@@ -234,9 +235,10 @@ func _pin_sandbox_shell() -> void:
 	_sandbox_holder.scale = Vector2.ONE
 	var left := size.x * sandbox_split + SANDBOX_LEFT
 	_sandbox_holder.position = Vector2(left, _sandbox_top)
-	_sandbox_holder.size = Vector2(w, h) * SANDBOX_SCALE
+	var fitted_scale := SANDBOX_SCALE * sandbox_fit
+	_sandbox_holder.size = Vector2(w, h) * fitted_scale
 	_shell.pivot_offset = Vector2.ZERO
-	_shell.scale = Vector2(SANDBOX_SCALE, SANDBOX_SCALE)
+	_shell.scale = Vector2(fitted_scale, fitted_scale)
 	_shell.position = Vector2.ZERO
 	_shell.size = Vector2(w, h)
 
@@ -979,7 +981,7 @@ func _ensure_preview() -> void:
 	_unit = ZZUnitView.new()
 	_preview_pivot.add_child(_unit)
 	## Feet on pedestal top (sink so boots plant on the slab).
-	_unit.position = Vector3(0.0, PREVIEW_PLATFORM_H - PREVIEW_UNIT_SINK + ZZUnitView.MODEL_FOOT_SINK, 0.0)
+	_unit.position = Vector3(0.0, PREVIEW_PLATFORM_H - PREVIEW_UNIT_SINK + _unit.model_settings.foot_sink, 0.0)
 	_unit.setup("preview", _nick if _nick != "" else "—", Color(0.55, 0.5, 0.42))
 	if _unit.get_node_or_null("UnitUI") != null:
 		_unit.get_node("UnitUI").visible = false
@@ -1493,8 +1495,7 @@ func can_drop_on_slot(slot_name: String, data: Dictionary) -> bool:
 			return t == "armor" and (sandbox_local or _meets_item_reqs(item_id))
 		_:
 			if _is_quick_slot(slot_name):
-				## Battle hotbar: consumables / ammo (not weapons or armor).
-				return t == "medkit" or t == "ammo"
+				return ZZLos.can_use_quick_slot(item_id)
 			return false
 
 

@@ -49,10 +49,6 @@ static func build(item_id: String, qty: int = 1, extra_rows: Array = []) -> Cont
 		var p: Dictionary = params
 		match str(def.get("type", "")):
 			"weapon":
-				var min_lv := int(p.get("min_level", 1))
-				if min_lv > 1:
-					box.add_child(_tip_line("Уровень", str(min_lv), _player_level < min_lv))
-				_add_stat_reqs(box, p)
 				if bool(p.get("melee", false)):
 					box.add_child(_tip_line("Тип", "Ближний бой"))
 				var cal := str(p.get("caliber", ""))
@@ -73,7 +69,7 @@ static func build(item_id: String, qty: int = 1, extra_rows: Array = []) -> Cont
 					box.add_child(_tip_line("Точность", "%d" % int(round(float(p.get("accuracy", 0.0)) * 100.0))))
 				if p.has("mag_size") and int(p.get("mag_size", 0)) > 0:
 					box.add_child(_tip_line("Обойма", fmt_val(p.get("mag_size"))))
-				if p.has("shoot_ap"):
+				if p.has("shoot_ap") and int(p.get("shoot_ap")) > 0:
 					box.add_child(_tip_line("Одиночный", "%s ОД" % fmt_val(p.get("shoot_ap"))))
 				if int(p.get("burst_ap", 0)) > 0:
 					box.add_child(_tip_line("Очередь", "%s ОД" % fmt_val(p.get("burst_ap"))))
@@ -101,10 +97,6 @@ static func build(item_id: String, qty: int = 1, extra_rows: Array = []) -> Cont
 					box.add_child(_tip_line("Урон", fmt_val(ad)))
 			"armor":
 				box.add_child(_tip_line("Тип", "Броня"))
-				var min_lv_a := int(p.get("min_level", 1))
-				if min_lv_a > 1:
-					box.add_child(_tip_line("Уровень", str(min_lv_a), _player_level < min_lv_a))
-				_add_stat_reqs(box, p)
 				var prot := int(p.get("protection", 0))
 				if prot > 0:
 					box.add_child(_tip_line("Защита", "+%d" % prot))
@@ -113,6 +105,27 @@ static func build(item_id: String, qty: int = 1, extra_rows: Array = []) -> Cont
 		if typeof(row) != TYPE_ARRAY or row.size() < 2:
 			continue
 		box.add_child(_tip_line(str(row[0]), str(row[1])))
+
+	if typeof(params) == TYPE_DICTIONARY:
+		var reqs := VBoxContainer.new()
+		reqs.add_theme_constant_override("separation", 4)
+		var min_lv := int((params as Dictionary).get("min_level", 1))
+		if min_lv > 1:
+			reqs.add_child(_tip_line("Уровень", str(min_lv), _player_level < min_lv))
+		_add_stat_reqs(reqs, params)
+		if reqs.get_child_count() > 0:
+			var sep := ColorRect.new()
+			sep.custom_minimum_size = Vector2(0, 1)
+			sep.color = Color(0.32, 0.35, 0.40, 0.55)
+			box.add_child(sep)
+			var heading := Label.new()
+			heading.text = "Требования"
+			heading.add_theme_font_size_override("font_size", 12)
+			heading.add_theme_color_override("font_color", COL_TITLE)
+			box.add_child(heading)
+			box.add_child(reqs)
+		else:
+			reqs.free()
 	return panel
 
 

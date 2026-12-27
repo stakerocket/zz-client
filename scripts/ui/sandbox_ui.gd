@@ -19,6 +19,7 @@ const PREVIEW_PITCH_DEFAULT := 0.42
 const PREVIEW_CAM_MIN_Y := 0.22
 ## Preview uses the full height under the header. Buttons sit under the inventory.
 const PREVIEW_SPLIT := 0.46
+const PREVIEW_WIDTH_FACTOR := 1.3
 const PREVIEW_TOP := 50.0
 const PREVIEW_BOTTOM := 8.0
 const CONTROLS_H := 176.0
@@ -299,15 +300,19 @@ func fit_sandbox_column() -> void:
 	var canvas_w := size.x
 	if canvas_w < 8.0:
 		return
-	var need := inventory_ui.sandbox_shell_width() + 8.0 + 16.0
-	var split := clampf(1.0 - need / canvas_w, 0.28, PREVIEW_SPLIT)
-	if absf(split - _split) > 0.001:
-		_split = split
-		_preview_host.anchor_right = _split
-		if _controls != null:
-			_controls.anchor_left = _split
-		inventory_ui.sandbox_split = _split
-		inventory_ui.align_sandbox_top(_preview_host.position.y)
+	var inv_w := inventory_ui.sandbox_shell_width()
+	var need := inv_w + 8.0 + 16.0
+	var base_split := clampf(1.0 - need / canvas_w, 0.28, PREVIEW_SPLIT)
+	var base_preview_w := canvas_w * base_split - 24.0
+	var split := (base_preview_w * PREVIEW_WIDTH_FACTOR + 24.0) / canvas_w
+	_split = split
+	_preview_host.anchor_right = _split
+	if _controls != null:
+		_controls.anchor_left = _split
+	inventory_ui.sandbox_split = _split
+	var available := canvas_w * (1.0 - _split) - 8.0 - 16.0
+	inventory_ui.sandbox_fit = minf(1.0, maxf(available, 1.0) / inv_w) if inv_w > 0.0 else 1.0
+	inventory_ui.align_sandbox_top(_preview_host.position.y)
 	place_sandbox_controls()
 
 
@@ -528,7 +533,7 @@ func _sandbox_state() -> Dictionary:
 		var id := str(entry.get("id", ""))
 		if id == "":
 			continue
-		var qty := 24 if str(entry.get("type", "")) == "ammo" else 1
+		var qty := 10 if str(entry.get("type", "")) == "ammo" else 1
 		stacks.append({"item_id": id, "qty": qty})
 	var stats := {
 		"strength": 99, "agility": 99, "endurance": 99,
@@ -609,6 +614,17 @@ func _play_fire() -> void:
 		_unit.preview_reset()
 	_unit.is_moving = false
 	_unit.play_fire()
+	var unit := _unit
+	if unit.held_weapon == "" or unit.held_weapon == "knife":
+		return
+	var serial := unit._fire_serial
+	var weapon := unit.held_weapon
+	await ZZUnitView.wait_fire_aim(unit)
+	if not is_instance_valid(unit) or not unit.is_inside_tree() or not is_visible_in_tree():
+		return
+	if unit._fire_serial != serial or unit.held_weapon != weapon or unit.is_dead or unit.is_dying:
+		return
+	unit.play_muzzle_flash()
 
 
 func _play_reload() -> void:

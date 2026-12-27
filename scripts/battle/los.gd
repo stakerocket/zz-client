@@ -113,6 +113,14 @@ static func item_def(item_id: String) -> Dictionary:
 	return d if typeof(d) == TYPE_DICTIONARY else {}
 
 
+static func can_use_quick_slot(item_id: String) -> bool:
+	var params: Variant = item_def(item_id).get("params", {})
+	if typeof(params) != TYPE_DICTIONARY:
+		return false
+	var value: Variant = params.get("quick_slot", false)
+	return typeof(value) == TYPE_BOOL and value
+
+
 static func weapon_caliber(weapon_id: String) -> String:
 	var p: Variant = item_def(weapon_id).get("params", {})
 	if typeof(p) == TYPE_DICTIONARY:
@@ -173,7 +181,16 @@ static func ammo_fits_weapon(ammo_id: String, weapon_id: String) -> bool:
 	return ammo_caliber(ammo_id) == cal
 
 
+static func unarmed_weapon() -> Dictionary:
+	var w: Variant = _rules.get("unarmed_weapon", {})
+	if typeof(w) == TYPE_DICTIONARY and int((w as Dictionary).get("shoot_ap", 0)) > 0:
+		return (w as Dictionary).duplicate()
+	return {}
+
+
 static func is_melee_weapon(weapon_id: String) -> bool:
+	if weapon_id == "unarmed":
+		return true
 	var wp: Variant = item_def(weapon_id).get("params", {})
 	return typeof(wp) == TYPE_DICTIONARY and bool(wp.get("melee", false))
 
@@ -394,10 +411,7 @@ static func evaluate_shot(
 			}
 	var path_obs: Array = []
 	for o in obs:
-		var kind := str(o.kind)
-		var ox := int(o.x)
-		var oy := int(o.y)
-		if _is_soft_cover_kind(kind) and is_hex_neighbor(ox, oy, x0, y0) and not is_hex_neighbor(ox, oy, x1, y1):
+		if _shooter_soft_cover(walls, o, x0, y0):
 			continue
 		path_obs.append(o)
 	if target_posture == "cover" and not path_obs.is_empty():
@@ -479,6 +493,38 @@ static func _is_full_cover_kind(kind: String) -> bool:
 
 static func _is_half_cover_kind(kind: String) -> bool:
 	return cover_tier(kind) == "half"
+
+
+## Mirrors server ShooterCoverIgnoreDistance.
+const SHOOTER_COVER_IGNORE_DISTANCE := 1
+
+
+static func _shooter_soft_cover(walls: Dictionary, o: Dictionary, x0: int, y0: int) -> bool:
+	var kind := str(o.kind)
+	if not _is_soft_cover_kind(kind):
+		return false
+	var start := Vector2i(int(o.x), int(o.y))
+	if hex_distance(start.x, start.y, x0, y0) <= SHOOTER_COVER_IGNORE_DISTANCE:
+		return true
+	if not (kind in ["concrete_barrier", "block", "car", "half"]):
+		return false
+	var queue: Array[Vector2i] = [start]
+	var seen := {start: true}
+	var i := 0
+	while i < queue.size():
+		var c := queue[i]
+		i += 1
+		for n in hex_neighbors(c.x, c.y):
+			var next: Vector2i = n
+			if seen.has(next):
+				continue
+			var key := wall_key(next.x, next.y)
+			if walls.has(key) and str(walls[key]) == kind:
+				if hex_distance(next.x, next.y, x0, y0) <= SHOOTER_COVER_IGNORE_DISTANCE:
+					return true
+				seen[next] = true
+				queue.append(next)
+	return false
 
 
 static func _is_soft_cover_kind(kind: String) -> bool:

@@ -27,8 +27,8 @@
         "min_level": 1,
         "range": 5,
         "shoot_ap": 4,
-        "damage_min": 6,
-        "damage_max": 10,
+        "damage_min": 20,
+        "damage_max": 24,
         "accuracy": 0.15,
         "mag_size": 6,
         "reload_ap": 5
@@ -45,8 +45,8 @@
         "req_agility": 6,
         "range": 8,
         "shoot_ap": 3,
-        "damage_min": 8,
-        "damage_max": 14,
+        "damage_min": 14,
+        "damage_max": 17,
         "accuracy": 0.25,
         "mag_size": 17,
         "reload_ap": 4
@@ -63,10 +63,10 @@
         "req_strength": 6,
         "req_agility": 6,
         "range": 9,
-        "shoot_ap": 3,
+        "shoot_ap": 0,
         "burst_ap": 4,
         "burst_size": 3,
-        "damage_min": 9,
+        "damage_min": 11,
         "damage_max": 14,
         "accuracy": 0.3,
         "mag_size": 30,
@@ -100,6 +100,7 @@
       "weight": 4.0,
       "params": {
         "caliber": "12mm",
+        "ammo_ids": ["ammo_12mm_slug"],
         "min_level": 5,
         "req_strength": 9,
         "req_agility": 7,
@@ -127,9 +128,9 @@
         "range": 14,
         "shoot_ap": 4,
         "burst_ap": 6,
-        "burst_size": 4,
-        "damage_min": 24,
-        "damage_max": 30,
+        "burst_size": 3,
+        "damage_min": 27,
+        "damage_max": 31,
         "accuracy": 0.45,
         "mag_size": 30,
         "reload_ap": 5
@@ -143,7 +144,8 @@
       "params": {
         "heal_min": 20,
         "heal_max": 35,
-        "use_ap": 3
+        "use_ap": 3,
+        "quick_slot": true
       }
     },
     {
