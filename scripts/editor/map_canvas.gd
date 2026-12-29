@@ -12,7 +12,6 @@ var selected := Vector2i(-1, -1)
 var los_from := Vector2i(-1, -1)
 var show_cover := true
 var show_los := true
-var show_spawns := true
 var preview_cells: Array[Vector2i] = []
 
 var _zoom := 1.0
@@ -166,33 +165,15 @@ func _draw() -> void:
 			var key := "%d,%d" % [col, row]
 			if walls.has(key) and show_cover:
 				fill = _cover_color(str(walls[key]))
-			elif _surface_at(col, row) == "road":
-				fill = Color(0.35, 0.34, 0.32, 0.85)
-			elif _surface_at(col, row) == "rubble":
-				fill = Color(0.40, 0.30, 0.22, 0.85)
-			elif _surface_at(col, row) == "concrete":
-				fill = Color(0.45, 0.45, 0.46, 0.85)
 			_draw_hex(center, fill, Color(0.12, 0.11, 0.10, 0.9))
 	for cell in preview_cells:
 		_draw_hex(_hex_center(cell.x, cell.y), Color(0.85, 0.75, 0.35, 0.45), Color(0.95, 0.85, 0.4))
-	if show_spawns:
-		for sp in doc.spawns:
-			var c := _hex_center(int(sp.x), int(sp.y))
-			draw_circle(c, 5.0 * _zoom, Color(0.3, 0.85, 0.45))
-			draw_string(ThemeDB.fallback_font, c + Vector2(6, -6), str(sp.id), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 	if hover.x >= 0:
 		_draw_hex(_hex_center(hover.x, hover.y), Color(1, 1, 1, 0.12), Color(0.95, 0.9, 0.6))
 	if selected.x >= 0:
 		_draw_hex(_hex_center(selected.x, selected.y), Color(0.4, 0.7, 1, 0.18), Color(0.5, 0.8, 1))
 	if show_los and los_from.x >= 0 and hover.x >= 0:
 		_draw_los(los_from, hover, walls)
-
-
-func _surface_at(x: int, y: int) -> String:
-	for s in doc.surfaces:
-		if int(s.x) == x and int(s.y) == y:
-			return str(s.kind)
-	return "dirt"
 
 
 func _cover_color(kind: String) -> Color:
@@ -216,13 +197,15 @@ func _draw_hex(center: Vector2, fill: Color, line: Color) -> void:
 
 
 func _draw_los(a: Vector2i, b: Vector2i, walls: Dictionary) -> void:
-	var line := ZZLos.hex_line(a.x, a.y, b.x, b.y)
+	var line := ZZLos.hex_ray(a.x, a.y, b.x, b.y, doc.object_ids_dict())
 	var blocked := false
-	for i in line.size():
-		var c: Vector2i = line[i]
-		if i > 0 and i < line.size() - 1 and walls.has("%d,%d" % [c.x, c.y]):
-			var kind := str(walls["%d,%d" % [c.x, c.y]])
+	for c in line:
+		var cell: Vector2i = c
+		if cell != a and cell != b and walls.has("%d,%d" % [cell.x, cell.y]):
+			var kind := str(walls["%d,%d" % [cell.x, cell.y]])
 			if kind in ["concrete_barrier_wall", "shop_office", "full", "block_wall"]:
 				blocked = true
 		var col := Color(0.9, 0.25, 0.2) if blocked else Color(0.35, 0.9, 0.45)
-		draw_circle(_hex_center(c.x, c.y), 3.0 * _zoom, col)
+		draw_circle(_hex_center(cell.x, cell.y), 3.0 * _zoom, col)
+	var ray_col := Color(0.95, 0.95, 0.85) if not blocked else Color(0.95, 0.45, 0.35)
+	draw_line(_hex_center(a.x, a.y), _hex_center(b.x, b.y), ray_col, 1.5 * _zoom)

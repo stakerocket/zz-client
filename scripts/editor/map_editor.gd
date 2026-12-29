@@ -7,38 +7,36 @@ const TOOLS := [
 	["car", "Машина"],
 	["shop_office", "Магазин"],
 	["window", "Окно"],
-	["spawn", "Спавн"],
-	["road", "Дорога"],
-	["rubble", "Щебень"],
-	["concrete", "Бетон"],
 	["erase", "Ластик"],
 ]
-const SURFACE_TOOLS := ["road", "rubble", "concrete"]
 
 var doc := ZZMapDocument.new()
 var tool := "concrete_barrier"
 var rot := 0
-var spawn_id := "p1"
 
-@onready var canvas: ZZMapCanvas = $Root/Canvas
-@onready var status: Label = $Root/SideScroll/Side/Status
-@onready var report: RichTextLabel = $Root/SideScroll/Side/Report
-@onready var width_edit: SpinBox = $Root/SideScroll/Side/SizeRow/Width
-@onready var height_edit: SpinBox = $Root/SideScroll/Side/SizeRow/Height
+@onready var view = $View
+@onready var status: Label = $SideScroll/Side/Status
+@onready var report: RichTextLabel = $SideScroll/Side/Report
+@onready var width_edit: SpinBox = $SideScroll/Side/SizeRow/Width
+@onready var height_edit: SpinBox = $SideScroll/Side/SizeRow/Height
 @onready var file_dialog: FileDialog = $FileDialog
 @onready var http: HTTPRequest = $HTTP
-@onready var bg_preset: OptionButton = $Root/SideScroll/Side/BgPreset
-@onready var bg_bind: OptionButton = $Root/SideScroll/Side/BgBind
-@onready var bg_texture: LineEdit = $Root/SideScroll/Side/BgTexture
-@onready var bg_color: ColorPickerButton = $Root/SideScroll/Side/BgColor
+@onready var bg_preset: OptionButton = $SideScroll/Side/BgPreset
+@onready var bg_bind: OptionButton = $SideScroll/Side/BgBind
+@onready var bg_texture: LineEdit = $SideScroll/Side/BgTexture
+@onready var bg_color: ColorPickerButton = $SideScroll/Side/BgColor
 
 var _save_mode := true
+var _place_mod := false
 
 
 func _ready() -> void:
-	canvas.set_document(doc)
-	canvas.cell_pressed.connect(_on_cell_pressed)
-	canvas.cell_hovered.connect(_on_cell_hovered)
+	view.tool = tool
+	view.bind_document(doc)
+	view.cell_pressed.connect(_on_cell_pressed)
+	view.cell_hovered.connect(_on_cell_hovered)
+	view.object_dropped.connect(_on_object_dropped)
+	view.object_selected.connect(_on_object_selected)
 	width_edit.value = doc.width
 	height_edit.value = doc.height
 	_fill_tools()
@@ -54,10 +52,9 @@ func _ready() -> void:
 	bg_texture.text_submitted.connect(_on_bg_texture)
 	bg_texture.focus_exited.connect(func(): _on_bg_texture(bg_texture.text))
 	bg_color.color_changed.connect(_on_bg_color)
-	$Root/SideScroll/Side/CoverOverlay.toggled.connect(func(on: bool): _on_overlay_toggled("cover", on))
-	$Root/SideScroll/Side/LosOverlay.toggled.connect(func(on: bool): _on_overlay_toggled("los", on))
-	$Root/SideScroll/Side/SpawnOverlay.toggled.connect(func(on: bool): _on_overlay_toggled("spawn", on))
-	$Root/SideScroll/Side/RotateBtn.pressed.connect(_rotate)
+	$SideScroll/Side/CoverOverlay.toggled.connect(func(on: bool): _on_overlay_toggled("cover", on))
+	$SideScroll/Side/LosOverlay.toggled.connect(func(on: bool): _on_overlay_toggled("los", on))
+	$SideScroll/Side/RotateBtn.pressed.connect(_rotate)
 	file_dialog.current_dir = ProjectSettings.globalize_path("res://data/maps")
 	_load_default_map()
 	_sync_bg_controls()
@@ -73,12 +70,35 @@ func _unhandled_input(event: InputEvent) -> void:
 			_redo()
 		elif key.keycode == KEY_R:
 			_rotate()
+		elif key.keycode == KEY_SPACE:
+			if _typing():
+				return
+			view.set_layers(not view.layers_on)
+			_refresh_status("Слои без объектов" if view.layers_on else "Объекты")
+			get_viewport().set_input_as_handled()
 		elif key.keycode == KEY_ESCAPE:
 			_back()
 
 
+func _process(_delta: float) -> void:
+	var held: bool = view.left_ctrl_held()
+	_place_mod = held
+	if held and view.is_place_tool(tool):
+		var cell: Vector2i = view.cell_under_cursor()
+		if cell != view.hover:
+			view.hover = cell
+		_on_cell_hovered(cell)
+	elif view.preview_kind != "":
+		view.clear_place_preview()
+
+
+func _typing() -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	return focus is LineEdit or focus is TextEdit or focus is SpinBox
+
+
 func _fill_tools() -> void:
-	var box: VBoxContainer = $Root/SideScroll/Side/Tools
+	var box: VBoxContainer = $SideScroll/Side/Tools
 	for child in box.get_children():
 		child.queue_free()
 	for item in TOOLS:
@@ -89,10 +109,12 @@ func _fill_tools() -> void:
 		var id := str(item[0])
 		btn.pressed.connect(func():
 			tool = id
+			view.tool = id
 			for child in box.get_children():
 				if child is Button:
 					(child as Button).button_pressed = (child as Button).text == btn.text
 			_refresh_status("Кисть: %s" % btn.text)
+			_on_cell_hovered(view.cell_under_cursor())
 		)
 		box.add_child(btn)
 
@@ -106,57 +128,106 @@ func _load_default_map() -> void:
 			doc.from_dict(parsed)
 			width_edit.value = doc.width
 			height_edit.value = doc.height
-			canvas.set_document(doc)
+			view.bind_document(doc)
 			_refresh_status("Загружена duel_yard")
 			return
 	doc.width = 72
 	doc.height = 62
-	doc.place_spawn("p1", 2, 2)
-	doc.place_spawn("p2", 8, 2)
-	canvas.set_document(doc)
+	view.bind_document(doc)
 
 
 func _rotate() -> void:
+	if view.selected_object >= 0:
+		doc.push_undo()
+		var err := doc.rotate_object(view.selected_object)
+		if err != "":
+			doc.abort_edit()
+			_refresh_status(err)
+		else:
+			_refresh_status("Поворот объекта %d" % int(doc.objects[view.selected_object].get("rot", 0)))
+		var keep: int = view.selected_object
+		view.rebuild()
+		view.set_selected_object(keep)
+		return
 	rot = (rot + 1) % 6
 	_refresh_status("Поворот %d" % rot)
-	if canvas.hover.x >= 0:
-		_on_cell_hovered(canvas.hover)
+	_on_cell_hovered(view.cell_under_cursor())
 
 
-func _on_cell_pressed(cell: Vector2i, _button: int) -> void:
-	canvas.selected = cell
-	if tool == "select":
-		canvas.los_from = cell
-		canvas.queue_redraw()
-		_refresh_status("Клетка %d,%d" % [cell.x, cell.y])
+func _clear_selection() -> void:
+	view.set_selected_object(-1)
+	view.los_from = Vector2i(-1, -1)
+
+
+func _on_object_selected(index: int) -> void:
+	if index < 0 or index >= doc.objects.size():
 		return
-	doc.push_undo()
-	var err := ""
+	_refresh_status("Выбран %s" % str(doc.objects[index].get("kind", "")))
+
+
+func _on_cell_pressed(cell: Vector2i) -> void:
+	if cell.x < 0:
+		if not view.left_ctrl_held():
+			_clear_selection()
+			_refresh_status("Выделение снято")
+		return
 	if tool == "erase":
+		doc.push_undo()
 		if not doc.erase_at(cell.x, cell.y):
 			doc.abort_edit()
-	elif tool == "spawn":
-		err = doc.place_spawn(spawn_id, cell.x, cell.y)
-		if err == "":
-			spawn_id = "p2" if spawn_id == "p1" else "p1"
-	elif tool in SURFACE_TOOLS:
-		doc.place_surface(tool, cell.x, cell.y)
-	else:
-		err = doc.place_object(tool, cell, rot)
+			_refresh_status("Клетка %d,%d" % [cell.x, cell.y])
+		else:
+			_clear_selection()
+			_refresh_status("Снято %d,%d" % [cell.x, cell.y])
+		view.clear_place_preview()
+		view.rebuild()
+		return
+	if view.left_ctrl_held():
+		if not view.is_place_tool(tool):
+			return
+		doc.push_undo()
+		var err := doc.place_object(tool, cell, rot)
+		if err != "":
+			doc.abort_edit()
+			_refresh_status(err)
+			return
+		_refresh_status("%s на %d,%d" % [tool, cell.x, cell.y])
+		view.rebuild()
+		_on_cell_hovered(view.cell_under_cursor())
+		return
+	var idx := doc.cell_object_index(cell.x, cell.y)
+	if idx >= 0:
+		view.set_selected_object(idx)
+		view.los_from = cell
+		_refresh_status("Выбран %s" % str(doc.objects[idx].get("kind", "")))
+		return
+	_clear_selection()
+	view.los_from = cell
+	view.refresh_marks()
+	_refresh_status("Клетка %d,%d" % [cell.x, cell.y])
+
+
+func _on_object_dropped(index: int, from_cell: Vector2i, to_cell: Vector2i) -> void:
+	doc.push_undo()
+	var err := doc.shift_object(index, from_cell, to_cell)
 	if err != "":
 		doc.abort_edit()
 		_refresh_status(err)
 	else:
-		_refresh_status("%s на %d,%d" % [tool, cell.x, cell.y])
-	canvas.preview_cells.clear()
-	canvas.queue_redraw()
+		_refresh_status("Сдвинуто на %d,%d" % [to_cell.x, to_cell.y])
+	view.rebuild()
+	if err == "":
+		view.set_selected_object(index)
 
 
 func _on_cell_hovered(cell: Vector2i) -> void:
-	canvas.preview_cells.clear()
-	if cell.x >= 0 and tool in ["concrete_barrier", "concrete_barrier_wall", "car", "shop_office", "window"]:
-		canvas.preview_cells = doc.footprint_cells(tool, cell, rot)
-	canvas.queue_redraw()
+	if cell.x >= 0 and view.left_ctrl_held() and view.is_place_tool(tool):
+		if view.preview_kind == tool and view.preview_rot == rot and view.preview_start == cell and not view.preview_cells.is_empty():
+			return
+		view.hover = cell
+		view.set_place_preview(tool, cell, rot)
+	else:
+		view.clear_place_preview()
 
 
 func _on_resize_pressed() -> void:
@@ -164,7 +235,7 @@ func _on_resize_pressed() -> void:
 	var notes := doc.resize(int(width_edit.value), int(height_edit.value))
 	width_edit.value = doc.width
 	height_edit.value = doc.height
-	canvas.queue_redraw()
+	view.rebuild()
 	_refresh_status("Размер %d×%d" % [doc.width, doc.height])
 	if not notes.is_empty():
 		report.text = "\n".join(notes)
@@ -185,13 +256,13 @@ func _on_bg_preset(index: int) -> void:
 				"bind": "grid",
 			}
 	_sync_bg_controls()
-	canvas.refresh_background()
+	view.refresh_background()
 
 
 func _on_bg_bind(index: int) -> void:
 	doc.push_undo()
 	doc.background["bind"] = "stretch" if index == 1 else "grid"
-	canvas.refresh_background()
+	view.refresh_background()
 
 
 func _on_bg_texture(text: String) -> void:
@@ -199,12 +270,12 @@ func _on_bg_texture(text: String) -> void:
 		return
 	doc.push_undo()
 	doc.background["texture"] = text
-	canvas.refresh_background()
+	view.refresh_background()
 
 
 func _on_bg_color(color: Color) -> void:
 	doc.background["color"] = "#%s" % color.to_html(false)
-	canvas.queue_redraw()
+	view.refresh_background()
 
 
 func _sync_bg_controls() -> void:
@@ -223,12 +294,10 @@ func _sync_bg_controls() -> void:
 func _on_overlay_toggled(kind: String, on: bool) -> void:
 	match kind:
 		"cover":
-			canvas.show_cover = on
+			view.show_cover = on
 		"los":
-			canvas.show_los = on
-		"spawn":
-			canvas.show_spawns = on
-	canvas.queue_redraw()
+			view.show_los = on
+	view.refresh_marks()
 
 
 func _undo() -> void:
@@ -236,7 +305,8 @@ func _undo() -> void:
 		width_edit.value = doc.width
 		height_edit.value = doc.height
 		_sync_bg_controls()
-		canvas.refresh_background()
+		view.set_selected_object(-1)
+		view.refresh_background()
 		_refresh_status("Отмена")
 
 
@@ -245,7 +315,8 @@ func _redo() -> void:
 		width_edit.value = doc.width
 		height_edit.value = doc.height
 		_sync_bg_controls()
-		canvas.refresh_background()
+		view.set_selected_object(-1)
+		view.refresh_background()
 		_refresh_status("Повтор")
 
 
@@ -289,7 +360,7 @@ func _on_file_selected(path: String) -> void:
 		width_edit.value = doc.width
 		height_edit.value = doc.height
 		_sync_bg_controls()
-		canvas.refresh_background()
+		view.refresh_background()
 		_refresh_status("Загружено %s" % path)
 		if not notes.is_empty():
 			report.text = "\n".join(notes)

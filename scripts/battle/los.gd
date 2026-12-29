@@ -121,6 +121,15 @@ static func can_use_quick_slot(item_id: String) -> bool:
 	return typeof(value) == TYPE_BOOL and value
 
 
+## Quick-slot items that stay selected and aim at a cell, like a grenade.
+static func quick_aim(item_id: String) -> bool:
+	var params: Variant = item_def(item_id).get("params", {})
+	if typeof(params) != TYPE_DICTIONARY:
+		return false
+	var value: Variant = params.get("quick_aim", false)
+	return typeof(value) == TYPE_BOOL and value
+
+
 static func weapon_caliber(weapon_id: String) -> String:
 	var p: Variant = item_def(weapon_id).get("params", {})
 	if typeof(p) == TYPE_DICTIONARY:
@@ -359,23 +368,171 @@ static func _cube_round(fx: float, fy: float, fz: float) -> Vector2i:
 	return Vector2i(rx, rz)
 
 
-static func obstacles_on_shot(walls: Dictionary, x0: int, y0: int, x1: int, y1: int) -> Array:
-	var out: Array = []
-	var cells := hex_line(x0, y0, x1, y1)
-	for i in range(cells.size()):
-		var c: Vector2i = cells[i]
-		if i == 0:
+## Straight shot ray over flat-top hexes of radius 1. Mirrors server hex_ray.go.
+const HEX_RAY_EPS := 1e-9
+## How deep the ray must go into a hex (or a whole prop) to count.
+const HEX_RAY_MIN_PEN := 0.28
+const HEX_RAY_SAMPLES := 32
+const HEX_HALF_FLAT := 0.8660254037844386 # sqrt(3)/2
+const HEX_UNIT_X: Array[float] = [1.0, 0.5, -0.5, -1.0, -0.5, 0.5]
+const HEX_UNIT_Z: Array[float] = [0.0, HEX_HALF_FLAT, HEX_HALF_FLAT, 0.0, -HEX_HALF_FLAT, -HEX_HALF_FLAT]
+
+
+## Hexes the straight ray enters deeply enough; edge touches and shallow skims do not count.
+## objects: wall_key -> object id. Neighbor cells with the same id form one solid prop,
+## so a ray along the edge between them does not slip through.
+static func hex_ray(x0: int, y0: int, x1: int, y1: int, objects: Dictionary = {}) -> Array:
+	var start := Vector2i(x0, y0)
+	var end := Vector2i(x1, y1)
+	if start == end:
+		return [start]
+	var ax := 1.5 * float(x0)
+	var az := 2.0 * HEX_HALF_FLAT * (float(y0) + 0.5 * float(x0 & 1))
+	var bx := 1.5 * float(x1)
+	var bz := 2.0 * HEX_HALF_FLAT * (float(y1) + 0.5 * float(x1 & 1))
+	var hits: Array = []
+	for col in range(mini(x0, x1) - 1, maxi(x0, x1) + 2):
+		var cx := 1.5 * float(col)
+		var x_lo := maxf(minf(ax, bx), cx - 1.0)
+		var x_hi := minf(maxf(ax, bx), cx + 1.0)
+		if x_lo > x_hi + HEX_RAY_EPS:
 			continue
-		if c.x == x1 and c.y == y1:
-			break
-		var key := wall_key(c.x, c.y)
-		if walls.has(key):
-			out.append({"x": c.x, "y": c.y, "kind": str(walls[key])})
+		var z0 := az
+		var z1 := bz
+		if absf(bx - ax) > HEX_RAY_EPS:
+			var k := (bz - az) / (bx - ax)
+			z0 = az + k * (x_lo - ax)
+			z1 = az + k * (x_hi - ax)
+		var shift := 0.5 * float(col & 1)
+		var row_lo := int(floor((minf(z0, z1) - HEX_HALF_FLAT) / (2.0 * HEX_HALF_FLAT) - shift))
+		var row_hi := int(ceil((maxf(z0, z1) + HEX_HALF_FLAT) / (2.0 * HEX_HALF_FLAT) - shift))
+		for row in range(row_lo, row_hi + 1):
+			var c := Vector2i(col, row)
+			if c == start or c == end:
+				continue
+			var cz := 2.0 * HEX_HALF_FLAT * (float(row) + shift)
+			# Hex-local segment: from (lx, lz) along (bx - ax, bz - az).
+			var span := _segment_touches_hex(ax - cx, az - cz, bx - ax, bz - az)
+			if span.is_empty():
+				continue
+			if _ray_enters_hex(ax - cx, az - cz, bx - ax, bz - az, span[0], span[1], c, objects):
+				hits.append({"cell": c, "t0": span[0]})
+	hits.sort_custom(func(p, q):
+		if absf(float(p.t0) - float(q.t0)) > HEX_RAY_EPS:
+			return float(p.t0) < float(q.t0)
+		if p.cell.x != q.cell.x:
+			return p.cell.x < q.cell.x
+		return p.cell.y < q.cell.y
+	)
+	var out: Array = [start]
+	for h in hits:
+		out.append(h.cell)
+	out.append(end)
 	return out
 
 
-static func first_wall_on_shot(walls: Dictionary, x0: int, y0: int, x1: int, y1: int) -> Variant:
-	var obs := obstacles_on_shot(walls, x0, y0, x1, y1)
+## Clip to the closed hex: [t0, t1], or empty when there is no contact.
+static func _segment_touches_hex(lx: float, lz: float, dx: float, dz: float) -> Array[float]:
+	var t0 := 0.0
+	var t1 := 1.0
+	for i in 6:
+		var j := (i + 1) % 6
+		var ex := HEX_UNIT_X[j] - HEX_UNIT_X[i]
+		var ez := HEX_UNIT_Z[j] - HEX_UNIT_Z[i]
+		var c0 := ex * (lz - HEX_UNIT_Z[i]) - ez * (lx - HEX_UNIT_X[i])
+		var cd := ex * dz - ez * dx
+		if absf(cd) < HEX_RAY_EPS:
+			if c0 < -HEX_RAY_EPS:
+				return []
+			continue
+		var t := (-HEX_RAY_EPS - c0) / cd
+		if cd > 0.0:
+			t0 = maxf(t0, t)
+		else:
+			t1 = minf(t1, t)
+		if t0 > t1:
+			return []
+	return [t0, t1]
+
+
+static func _ray_enters_hex(lx: float, lz: float, dx: float, dz: float, t0: float, t1: float, c: Vector2i, objects: Dictionary) -> bool:
+	var outer: Array[int] = []
+	for i in 6:
+		if not _same_object(objects, c, _hex_edge_neighbor(c, i)):
+			outer.append(i)
+	for s in HEX_RAY_SAMPLES + 1:
+		var t := t0 + (t1 - t0) * float(s) / float(HEX_RAY_SAMPLES)
+		var px := lx + dx * t
+		var pz := lz + dz * t
+		var depth := INF
+		for i in outer:
+			depth = minf(depth, _hex_edge_distance(px, pz, i))
+		if depth + HEX_RAY_EPS >= HEX_RAY_MIN_PEN:
+			return true
+	return false
+
+
+## Distance from a hex-local point to edge i (edge length is 1).
+static func _hex_edge_distance(px: float, pz: float, i: int) -> float:
+	var j := (i + 1) % 6
+	var ex := HEX_UNIT_X[j] - HEX_UNIT_X[i]
+	var ez := HEX_UNIT_Z[j] - HEX_UNIT_Z[i]
+	var qx := px - HEX_UNIT_X[i]
+	var qz := pz - HEX_UNIT_Z[i]
+	var u := clampf(qx * ex + qz * ez, 0.0, 1.0)
+	var rx := qx - ex * u
+	var rz := qz - ez * u
+	return sqrt(rx * rx + rz * rz)
+
+
+## Cell across edge i (between vertices i and i+1).
+static func _hex_edge_neighbor(c: Vector2i, i: int) -> Vector2i:
+	var odd := c.x & 1
+	match i:
+		0:
+			return Vector2i(c.x + 1, c.y + odd)
+		1:
+			return Vector2i(c.x, c.y + 1)
+		2:
+			return Vector2i(c.x - 1, c.y + odd)
+		3:
+			return Vector2i(c.x - 1, c.y - 1 + odd)
+		4:
+			return Vector2i(c.x, c.y - 1)
+		_:
+			return Vector2i(c.x + 1, c.y - 1 + odd)
+
+
+static func _same_object(objects: Dictionary, a: Vector2i, b: Vector2i) -> bool:
+	if objects.is_empty():
+		return false
+	var id_a: Variant = objects.get(wall_key(a.x, a.y))
+	if id_a == null:
+		return false
+	var id_b: Variant = objects.get(wall_key(b.x, b.y))
+	return id_b != null and id_a == id_b
+
+
+## walls: wall_key -> kind, objects: wall_key -> object id.
+static func obstacles_on_shot(walls: Dictionary, objects: Dictionary, x0: int, y0: int, x1: int, y1: int) -> Array:
+	var out: Array = []
+	if walls.is_empty():
+		return out
+	var cells := hex_ray(x0, y0, x1, y1, objects)
+	for c in cells:
+		var cell: Vector2i = c
+		if cell.x == x0 and cell.y == y0:
+			continue
+		if cell.x == x1 and cell.y == y1:
+			continue
+		var key := wall_key(cell.x, cell.y)
+		if walls.has(key):
+			out.append({"x": cell.x, "y": cell.y, "kind": str(walls[key])})
+	return out
+
+
+static func first_wall_on_shot(walls: Dictionary, objects: Dictionary, x0: int, y0: int, x1: int, y1: int) -> Variant:
+	var obs := obstacles_on_shot(walls, objects, x0, y0, x1, y1)
 	if obs.is_empty():
 		return null
 	var o: Dictionary = obs[0]
@@ -386,6 +543,7 @@ static func first_wall_on_shot(walls: Dictionary, x0: int, y0: int, x1: int, y1:
 ## Returns {blocked, chance, wall, soft, distance}.
 static func evaluate_shot(
 	walls: Dictionary,
+	objects: Dictionary,
 	x0: int, y0: int, x1: int, y1: int,
 	shooter_posture: String,
 	target_posture: String,
@@ -399,7 +557,7 @@ static func evaluate_shot(
 	if target_agility < 0:
 		target_agility = dstat
 
-	var obs := obstacles_on_shot(walls, x0, y0, x1, y1)
+	var obs := obstacles_on_shot(walls, objects, x0, y0, x1, y1)
 	for o in obs:
 		if _is_full_cover_kind(str(o.kind)):
 			return {
@@ -411,7 +569,7 @@ static func evaluate_shot(
 			}
 	var path_obs: Array = []
 	for o in obs:
-		if _shooter_soft_cover(walls, o, x0, y0):
+		if _shooter_soft_cover(objects, o, x0, y0):
 			continue
 		path_obs.append(o)
 	if target_posture == "cover" and not path_obs.is_empty():
@@ -499,15 +657,12 @@ static func _is_half_cover_kind(kind: String) -> bool:
 const SHOOTER_COVER_IGNORE_DISTANCE := 1
 
 
-static func _shooter_soft_cover(walls: Dictionary, o: Dictionary, x0: int, y0: int) -> bool:
-	var kind := str(o.kind)
-	if not _is_soft_cover_kind(kind):
+static func _shooter_soft_cover(objects: Dictionary, o: Dictionary, x0: int, y0: int) -> bool:
+	if not _is_soft_cover_kind(str(o.kind)):
 		return false
 	var start := Vector2i(int(o.x), int(o.y))
 	if hex_distance(start.x, start.y, x0, y0) <= SHOOTER_COVER_IGNORE_DISTANCE:
 		return true
-	if not (kind in ["concrete_barrier", "block", "car", "half"]):
-		return false
 	var queue: Array[Vector2i] = [start]
 	var seen := {start: true}
 	var i := 0
@@ -518,8 +673,7 @@ static func _shooter_soft_cover(walls: Dictionary, o: Dictionary, x0: int, y0: i
 			var next: Vector2i = n
 			if seen.has(next):
 				continue
-			var key := wall_key(next.x, next.y)
-			if walls.has(key) and str(walls[key]) == kind:
+			if _same_object(objects, c, next):
 				if hex_distance(next.x, next.y, x0, y0) <= SHOOTER_COVER_IGNORE_DISTANCE:
 					return true
 				seen[next] = true

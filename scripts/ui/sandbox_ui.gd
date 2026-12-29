@@ -43,6 +43,8 @@ var _inventory_seeded: bool = false
 var _preview_yaw: float = 0.0
 var _preview_pitch: float = PREVIEW_PITCH_DEFAULT
 var _preview_dist: float = PREVIEW_DIST_DEFAULT
+var _fire_buttons: Dictionary = {}
+var _preview_fire_serial: int = 0
 
 
 func _ready() -> void:
@@ -72,6 +74,7 @@ func open() -> void:
 
 
 func close() -> void:
+	_preview_fire_serial += 1
 	visible = false
 	if inventory_ui != null and inventory_ui.visible:
 		inventory_ui.close()
@@ -202,7 +205,10 @@ func _build() -> void:
 	var act := HBoxContainer.new()
 	act.add_theme_constant_override("separation", 4)
 	controls.add_child(act)
-	_add_action(act, "Выстрел", _play_fire)
+	_fire_buttons["shoot"] = _add_action(act, "Выстрел", _play_fire.bind("shoot"))
+	_fire_buttons["burst"] = _add_action(act, "Очередь", _play_fire.bind("burst"))
+	_fire_buttons["duplet"] = _add_action(act, "Дуплет", _play_fire.bind("duplet"))
+	_add_action(act, "Бросок", _play_throw)
 	_add_action(act, "Перезарядка", _play_reload)
 	_add_action(act, "В руках: осн.", _toggle_hand)
 
@@ -272,12 +278,13 @@ func _row_label(text: String) -> Label:
 	return l
 
 
-func _add_action(row: HBoxContainer, text: String, cb: Callable) -> void:
+func _add_action(row: HBoxContainer, text: String, cb: Callable) -> Button:
 	var b := _action_btn(text)
 	b.pressed.connect(cb)
 	row.add_child(b)
 	if text.begins_with("В руках"):
 		b.name = "HandBtn"
+	return b
 
 
 func _on_sandbox_resized() -> void:
@@ -565,7 +572,10 @@ func _sync_held_weapon() -> void:
 	var shown := primary if _hand_slot == "primary" else secondary
 	if shown == "":
 		shown = secondary if _hand_slot == "primary" else primary
+	if _unit.held_weapon != shown:
+		_preview_fire_serial += 1
 	_unit.set_held_weapon(shown)
+	_refresh_fire_buttons()
 	var hand_btn := find_child("HandBtn", true, false) as Button
 	if hand_btn != null:
 		hand_btn.text = "В руках: осн." if _hand_slot == "primary" else "В руках: доп."
@@ -583,6 +593,7 @@ func _alive_unit() -> bool:
 func _play_idle_pose() -> void:
 	if not _alive_unit():
 		return
+	_preview_fire_serial += 1
 	_unit.preview_reset()
 	_unit.set_posture("stand")
 
@@ -607,11 +618,45 @@ func _set_moving(moving: bool, running: bool = false) -> void:
 	_unit.preview_set_moving(moving)
 
 
-func _play_fire() -> void:
+func _weapon_params() -> Dictionary:
 	if not _alive_unit():
+		return {}
+	var params: Variant = ZZLos.item_def(_unit.held_weapon).get("params", {})
+	return params if typeof(params) == TYPE_DICTIONARY else {}
+
+
+func _can_preview_fire(action: String) -> bool:
+	if not _alive_unit():
+		return false
+	if _unit.held_weapon == "" or _unit.held_weapon == "knife":
+		return action == "shoot"
+	var params := _weapon_params()
+	match action:
+		"shoot":
+			return int(params.get("shoot_ap", 0)) > 0
+		"burst":
+			return int(params.get("burst_ap", 0)) > 0
+		"duplet":
+			return int(params.get("duplet_ap", 0)) > 0
+	return false
+
+
+func _refresh_fire_buttons() -> void:
+	for action: String in _fire_buttons:
+		var b: Button = _fire_buttons[action]
+		b.visible = _can_preview_fire(action)
+	if _alive_unit() and _fire_buttons.has("shoot"):
+		var melee := _unit.held_weapon == "" or _unit.held_weapon == "knife"
+		(_fire_buttons["shoot"] as Button).text = "Удар" if melee else "Выстрел"
+
+
+func _play_fire(action: String = "shoot") -> void:
+	if not _can_preview_fire(action):
 		return
 	if _unit.is_dead or _unit.is_dying:
 		_unit.preview_reset()
+	_preview_fire_serial += 1
+	var preview_serial := _preview_fire_serial
 	_unit.is_moving = false
 	_unit.play_fire()
 	var unit := _unit
@@ -619,17 +664,45 @@ func _play_fire() -> void:
 		return
 	var serial := unit._fire_serial
 	var weapon := unit.held_weapon
+	var rounds := 1
+	var gap := 0.0
+	if action == "burst":
+		rounds = int(_weapon_params().get("burst_size", 0))
+		if rounds <= 0:
+			rounds = 3
+		gap = 0.075
+	elif action == "duplet":
+		rounds = 2
+		gap = 0.04
 	await ZZUnitView.wait_fire_aim(unit)
-	if not is_instance_valid(unit) or not unit.is_inside_tree() or not is_visible_in_tree():
+	for i in range(rounds):
+		if i > 0:
+			await get_tree().create_timer(gap).timeout
+		if not is_inside_tree() or not is_visible_in_tree():
+			return
+		if not is_instance_valid(unit) or not unit.is_inside_tree():
+			return
+		if _preview_fire_serial != preview_serial:
+			return
+		if unit._fire_serial != serial or unit.held_weapon != weapon or unit.is_dead or unit.is_dying:
+			return
+		Sfx.play_shoot(weapon, action)
+		unit.play_muzzle_flash(action)
+
+
+func _play_throw() -> void:
+	if not _alive_unit():
 		return
-	if unit._fire_serial != serial or unit.held_weapon != weapon or unit.is_dead or unit.is_dying:
-		return
-	unit.play_muzzle_flash()
+	if _unit.is_dead or _unit.is_dying:
+		_unit.preview_reset()
+	_preview_fire_serial += 1
+	_unit.play_throw()
 
 
 func _play_reload() -> void:
 	if not _alive_unit():
 		return
+	_preview_fire_serial += 1
 	if _unit.is_dead or _unit.is_dying:
 		_unit.preview_reset()
 	_unit.is_moving = false
@@ -651,5 +724,6 @@ func _rebuild_death_buttons(count: int) -> void:
 func _play_death(index: int) -> void:
 	if not _alive_unit():
 		return
+	_preview_fire_serial += 1
 	_unit.is_moving = false
 	_unit.preview_play_death(index)

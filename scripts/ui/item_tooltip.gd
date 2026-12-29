@@ -77,6 +77,22 @@ static func build(item_id: String, qty: int = 1, extra_rows: Array = []) -> Cont
 					box.add_child(_tip_line("Дуплет", "%s ОД" % fmt_val(p.get("duplet_ap"))))
 				if p.has("reload_ap") and int(p.get("reload_ap", 0)) > 0:
 					box.add_child(_tip_line("Перезарядка", "%s ОД" % fmt_val(p.get("reload_ap"))))
+			"grenade":
+				box.add_child(_tip_line("Урон в центре", "%s–%s" % [fmt_val(p.get("damage_min", 0)), fmt_val(p.get("damage_max", 0))]))
+				if p.has("edge_damage_percent"):
+					var edge := float(p.get("edge_damage_percent", 100)) / 100.0
+					var radius := int(p.get("radius", 0))
+					for d in range(1, radius):
+						var factor := 1.0 - (1.0 - edge) * float(d) / float(radius)
+						box.add_child(_tip_line("Урон на %d гекс." % d, "%d–%d" % [roundi(float(p.get("damage_min", 0)) * factor), roundi(float(p.get("damage_max", 0)) * factor)]))
+					box.add_child(_tip_line("Урон на краю", "%d–%d" % [roundi(float(p.get("damage_min", 0)) * edge), roundi(float(p.get("damage_max", 0)) * edge)]))
+				box.add_child(_tip_line("Дальность броска", "%s гекс." % fmt_val(p.get("range", 0))))
+				box.add_child(_tip_line("Радиус поражения", "%s гекс." % fmt_val(p.get("radius", 0))))
+				if p.has("accuracy"):
+					box.add_child(_tip_line("Базовый шанс", "%d%%" % roundi(float(p.get("accuracy", 0.0)) * 100.0)))
+				if p.has("accuracy_penalty_per_hex"):
+					box.add_child(_tip_line("Штраф за дистанцию", "−%s%% за гекс после первого" % fmt_val(float(p.get("accuracy_penalty_per_hex", 0.0)) * 100.0)))
+				box.add_child(_tip_line("Бросок", "%s ОД" % fmt_val(p.get("use_ap", 0))))
 			"medkit":
 				if p.has("heal_min") or p.has("heal_max"):
 					box.add_child(_tip_line("Лечение", "%s–%s" % [fmt_val(p.get("heal_min", "?")), fmt_val(p.get("heal_max", "?"))]))
@@ -240,6 +256,8 @@ static func _type_label(t: String) -> String:
 			return "Броня"
 		"medkit":
 			return "Медицина"
+		"grenade":
+			return "Граната"
 		"ammo":
 			return "Боеприпасы"
 		_:

@@ -9,6 +9,7 @@ const MOVE_DURATION_RUN := 0.17
 const CAPSULE_HEIGHT := 1.80
 const CAPSULE_RADIUS := 0.30
 const UnitModels := preload("res://scripts/battle/unit_models.gd")
+const BloodPuddle := preload("res://effects/blood_puddle.gd")
 const WEAPON_SCENES := {
 	"glock17": preload("res://assets/weapons/glock17.tscn"),
 	"revolver_38": preload("res://assets/weapons/revolver_38.tscn"),
@@ -55,6 +56,9 @@ const ANIM_CROUCH_RUN := "crouch_walk"
 const ANIM_HIDE := "cover"
 const ANIM_FIRE := "fire"
 const ANIM_PUNCH := "punch"
+const ANIM_THROW := "throw"
+## The right hand passes over the shoulder and releases the item here.
+const THROW_RELEASE_TIME := 0.8
 const PUNCH_IMPACT_TIME := 16.0 / 30.0
 const ANIM_DEATH_1 := "death1"
 const ANIM_DEATH_2 := "death2"
@@ -87,6 +91,7 @@ var _anim: AnimationPlayer
 var _skeleton: Skeleton3D
 var _hips_bone: int = -1
 var _hips_rest_xz: Vector2 = Vector2.ZERO
+var _blood_puddle: Node3D
 var _meshes: Array[MeshInstance3D] = []
 var held_weapon: String = ""
 var _weapon_stance: String = ""
@@ -123,6 +128,7 @@ var _upper_bones: Array[int] = []
 var _pistol_upper: Dictionary = {}
 var _rifle_upper: Dictionary = {}
 var _pistol_crouch_upper: Dictionary = {}
+var _pistol_crouch_spine: Quaternion = Quaternion.IDENTITY
 var _rifle_crouch_upper: Dictionary = {}
 var _crouch_walk_upper_tracks: Dictionary = {}
 var _anim_crouch_idle: String = ""
@@ -131,6 +137,14 @@ var _anim_hide: String = ""
 var _anim_fire: String = ""
 var _anim_punch: String = ""
 var _punch_serial: int = 0
+signal throw_released
+var _anim_throw: String = ""
+var _throw_active: bool = false
+var _throw_overlay: bool = false
+var _throw_time: float = 0.0
+var _throw_did_release: bool = false
+var _throw_tracks: Dictionary = {}
+var _throw_base: Dictionary = {}
 signal _fire_aim_finished
 var _fire_serial: int = 0
 var _fire_aim_pending: bool = false
@@ -154,6 +168,20 @@ const FIRE_OVERLAY_BLEND_OUT := 0.22
 var _fire_overlay_weight: float = 0.0
 var _fire_overlay_returning: bool = false
 var _fire_overlay_serial: int = 0
+const PISTOL_FIRE_DURATION := 0.9
+const PISTOL_RECOIL_ATTACK := 0.035
+const PISTOL_RECOIL_DURATION := 0.22
+const PISTOL_RECOIL_HAND_DEG := 12.0
+var _pistol_fire_active: bool = false
+var _pistol_fire_time: float = 0.0
+var _pistol_fire_end: float = 0.0
+var _pistol_fire_weight: float = 0.0
+var _pistol_recoil_time: float = -1.0
+var _pistol_recoil_from: float = 0.0
+var _pistol_recoil_strength: float = 1.0
+var _pistol_recoil: float = 0.0
+var _pistol_fire_base: Dictionary = {}
+var _pistol_fire_spine: Quaternion = Quaternion.IDENTITY
 var _anim_death_rifle: String = ""
 var _anim_death_plain: String = ""
 var _death_clips: Array[String] = []
@@ -281,6 +309,7 @@ func _spawn_model() -> void:
 		if _anim_hide == "":
 			_anim_hide = _anim_idle
 		_anim_punch = _resolve_anim_named(ANIM_PUNCH)
+		_anim_throw = _resolve_anim_named(ANIM_THROW)
 		_anim_fire = _resolve_anim(ANIM_FIRE, "fire")
 		if _anim_fire == "":
 			_anim_fire = _anim_idle
@@ -342,7 +371,7 @@ func _is_death_clip(key_l: String) -> bool:
 
 func _keeps_hip_sway(key_l: String) -> bool:
 	## Idle sway is hip translation; freezing XZ plants the mesh and skates the feet.
-	return _is_death_clip(key_l) or key_l.contains("idle") or key_l.get_file() == ANIM_PUNCH
+	return _is_death_clip(key_l) or key_l.contains("idle") or key_l.get_file() == ANIM_PUNCH or key_l.get_file() == ANIM_THROW
 
 
 func _prepare_locomotion_anims() -> void:
@@ -359,7 +388,7 @@ func _prepare_locomotion_anims() -> void:
 			## Keep idle sway and fall/defeat root motion; strip walk/run drift.
 			if not _keeps_hip_sway(key_l):
 				_strip_hips_root_motion_tracks(dup)
-			if _is_death_clip(key_l) or key_l.contains("fire") or key_l.get_file() == ANIM_PUNCH:
+			if _is_death_clip(key_l) or key_l.contains("fire") or key_l.get_file() == ANIM_PUNCH or key_l.get_file() == ANIM_THROW:
 				dup.loop_mode = Animation.LOOP_NONE
 			else:
 				dup.loop_mode = Animation.LOOP_LINEAR
@@ -552,13 +581,17 @@ func set_held_weapon(weapon_id: String) -> void:
 	if held_weapon == weapon_id and _weapon_stance == stance:
 		return
 	var previous_stance := _weapon_stance
+	_cancel_throw()
+	if _pistol_fire_active:
+		_restore_cover_grip(true)
+		_clear_pistol_fire()
 	held_weapon = weapon_id
 	_weapon_stance = stance
 	_update_held_weapon_visual()
 	if is_dead or is_dying:
 		return
 	if is_moving:
-		if previous_stance != stance and (posture == "sit" or posture == "cover") and (previous_stance == "rifle" or stance == "rifle"):
+		if previous_stance != stance and (posture == "sit" or posture == "cover") and (previous_stance in ["rifle", "pistol"] or stance in ["rifle", "pistol"]):
 			_play_locomotion()
 		return
 	_play_idle()
@@ -603,7 +636,7 @@ func _update_held_weapon_visual() -> void:
 	if _weapon_nodes.is_empty():
 		return
 	var skin := ""
-	if not is_dead and not is_dying:
+	if not is_dead and not is_dying and not _throw_active:
 		skin = _weapon_skin()
 	for weapon_id in _weapon_nodes.keys():
 		var node: Node3D = _weapon_nodes[weapon_id]
@@ -797,6 +830,9 @@ func _fit_pistol_between_hands(gun: Node3D, world_scale: float, grip_marker: Vec
 	basis.z = basis.z.normalized()
 	basis.y = basis.z.cross(basis.x).normalized()
 	basis = basis.orthonormalized()
+	if _pistol_fire_active and _pistol_recoil > 0.0:
+		var recoil := _pistol_recoil * smoothstep(0.0, 1.0, _pistol_fire_weight)
+		basis = Basis(_pistol_recoil_axis(), deg_to_rad(PISTOL_RECOIL_HAND_DEG) * recoil) * basis
 	gun.global_transform = Transform3D(
 		basis.scaled(Vector3.ONE * world_scale),
 		hold - basis * (grip_local * world_scale)
@@ -872,6 +908,7 @@ var _muzzle_fx: Node3D
 func play_muzzle_flash(action: String = "shoot", preview: bool = false, parent_node: Node3D = null) -> void:
 	if not is_inside_tree() or held_weapon == "" or held_weapon == "knife":
 		return
+	_trigger_pistol_recoil()
 	var skin := _weapon_skin()
 	if skin == "" or not _weapon_nodes.has(skin):
 		return
@@ -1356,6 +1393,14 @@ func _sample_upper_pose(clip: String) -> Dictionary:
 			_skeleton.get_bone_pose_rotation(i),
 			_skeleton.get_bone_pose_position(i),
 		]
+	if _skeleton != null and clip == _anim_pistol_idle:
+		var spine := _cover_bone("Spine")
+		if spine >= 0:
+			_pistol_fire_spine = _skeleton.get_bone_global_pose(spine).basis.orthonormalized().get_rotation_quaternion()
+	if _skeleton != null and clip == _anim_pistol_crouch_idle:
+		var spine := _cover_bone("Spine")
+		if spine >= 0:
+			_pistol_crouch_spine = _skeleton.get_bone_global_pose(spine).basis.orthonormalized().get_rotation_quaternion()
 	_anim.playback_default_blend_time = prev_blend
 	return pose
 
@@ -1380,6 +1425,11 @@ func _apply_weapon_upper() -> void:
 	var walk_leaf := _clip_leaf(_anim_walk)
 	var run_leaf := _clip_leaf(_anim_run)
 	var crouch_leaf := _clip_leaf(_anim_crouch_run)
+	if _weapon_stance == "pistol" and not _pistol_crouch_upper.is_empty():
+		var pistol_crouch := leaf == crouch_leaf or (_anim_rifle_crouch_walk != "" and leaf == _clip_leaf(_anim_rifle_crouch_walk))
+		if pistol_crouch:
+			_apply_pistol_crouch_upper()
+			return
 	if leaf != walk_leaf and leaf != run_leaf and leaf != crouch_leaf:
 		return
 	if leaf == crouch_leaf and _apply_crouch_walk_upper():
@@ -1391,6 +1441,23 @@ func _apply_weapon_upper() -> void:
 		var stored: Array = pose[bone_i]
 		_skeleton.set_bone_pose_rotation(int(bone_i), stored[0])
 		_skeleton.set_bone_pose_position(int(bone_i), stored[1])
+
+
+## Keep the crouched pistol pose steady while the pelvis and legs move.
+func _apply_pistol_crouch_upper() -> void:
+	for bone_i: int in _pistol_crouch_upper:
+		var stored: Array = _pistol_crouch_upper[bone_i]
+		_skeleton.set_bone_pose_rotation(bone_i, stored[0])
+		_skeleton.set_bone_pose_position(bone_i, stored[1])
+	var spine := _cover_bone("Spine")
+	if spine >= 0:
+		var local := _pistol_crouch_spine
+		var parent := _skeleton.get_bone_parent(spine)
+		if parent >= 0:
+			_skeleton.force_update_all_bone_transforms()
+			var parent_rot := _skeleton.get_bone_global_pose(parent).basis.orthonormalized().get_rotation_quaternion()
+			local = parent_rot.inverse() * _pistol_crouch_spine
+		_skeleton.set_bone_pose_rotation(spine, local.normalized())
 
 
 func _apply_crouch_walk_upper() -> bool:
@@ -1438,7 +1505,7 @@ func _apply_crouch_walk_upper() -> bool:
 func _move_clip_for_posture() -> String:
 	match posture:
 		"sit", "cover":
-			if _weapon_stance == "rifle" and _anim_rifle_crouch_walk != "":
+			if (_weapon_stance == "rifle" or _weapon_stance == "pistol") and _anim_rifle_crouch_walk != "":
 				return _anim_rifle_crouch_walk
 			## Low profile: crouch-run while shifting in cover.
 			return _anim_crouch_run
@@ -1605,6 +1672,7 @@ func start_reload(window: float = 0.0) -> bool:
 	var natural := reload_clip_length()
 	if window > 0.05 and natural > window:
 		speed = natural / window
+	_cancel_throw()
 	_anim.play(clip, ANIM_BLEND, speed)
 	return true
 
@@ -1639,6 +1707,7 @@ func play_reload() -> bool:
 func play_fire() -> void:
 	if is_dead or is_dying:
 		return
+	_cancel_throw()
 	if (held_weapon == "" or held_weapon == "knife") and _anim_punch != "":
 		play_punch()
 		return
@@ -1658,6 +1727,20 @@ func play_fire() -> void:
 	_fire_aim_duration = ANIM_BLEND
 	_fire_retime_clip = ""
 	_fire_retime_elapsed = 0.0
+	if _weapon_stance == "pistol" and _skeleton != null and not _pistol_upper.is_empty():
+		_clear_fire_overlay()
+		_fire_retime_overlay = false
+		if not _pistol_fire_active:
+			_pistol_fire_weight = 0.0
+		_pistol_fire_active = true
+		_pistol_fire_time = 0.0
+		_pistol_fire_end = PISTOL_FIRE_DURATION
+		_fire_aim_duration = FIRE_OVERLAY_BLEND_IN * (1.0 - _pistol_fire_weight)
+		if posture == "run" and is_moving:
+			_play_locomotion()
+		elif posture == "run":
+			_play_idle()
+		return
 	if fire_clip == _anim_rifle_fire or fire_clip == _anim_fire:
 		_fire_retime_clip = fire_clip
 	## Sit and run keep their leg clip. The standing fire clip is only an upper-body overlay.
@@ -1698,6 +1781,7 @@ static func wait_fire_aim(actor: ZZUnitView) -> void:
 
 
 func _exit_tree() -> void:
+	_clear_blood_puddle()
 	if _fire_aim_pending:
 		_fire_aim_pending = false
 		_fire_aim_finished.emit()
@@ -1726,6 +1810,10 @@ func _update_fire_aim(delta: float) -> void:
 func play_punch() -> void:
 	if is_dead or is_dying:
 		return
+	_cancel_throw()
+	if _pistol_fire_active:
+		_restore_cover_grip(true)
+		_clear_pistol_fire()
 	if _anim == null or _anim_punch == "":
 		return
 	_punch_serial += 1
@@ -1751,6 +1839,154 @@ func play_punch() -> void:
 		_play_locomotion()
 	else:
 		_play_idle()
+
+
+## Shared throw animation for grenades and other throwable items.
+func play_throw() -> bool:
+	if is_dead or is_dying or _anim == null or _skeleton == null or _anim_throw == "":
+		return false
+	_restore_cover_grip(true)
+	_restore_throw_base()
+	if _pistol_fire_active:
+		_clear_pistol_fire()
+	_clear_fire_overlay()
+	_fire_retime_clip = ""
+	_fire_retime_overlay = false
+	_fire_serial += 1
+	if _fire_aim_pending:
+		_fire_aim_pending = false
+		_fire_aim_finished.emit()
+	_punch_serial += 1
+
+	_throw_active = true
+	_throw_time = 0.0
+	_throw_did_release = false
+	_throw_overlay = posture != "stand" or is_moving
+	if _throw_tracks.is_empty():
+		var anim := _anim.get_animation(_anim_throw)
+		for ti in anim.get_track_count():
+			var bone_i := _skeleton.find_bone(_track_bone_name(anim.track_get_path(ti)))
+			if bone_i < 0:
+				continue
+			var track_type := anim.track_get_type(ti)
+			if track_type != Animation.TYPE_ROTATION_3D and track_type != Animation.TYPE_POSITION_3D:
+				continue
+			if not _throw_tracks.has(bone_i):
+				_throw_tracks[bone_i] = [-1, -1]
+			if track_type == Animation.TYPE_ROTATION_3D:
+				_throw_tracks[bone_i][0] = ti
+			else:
+				_throw_tracks[bone_i][1] = ti
+	if not _throw_overlay:
+		_anim.play(_anim_throw, ANIM_BLEND, 1.0)
+		_anim.seek(0.0, false)
+	elif String(_anim.assigned_animation) == _anim_throw:
+		if is_moving:
+			_play_locomotion()
+		else:
+			_play_idle()
+	_update_held_weapon_visual()
+	return true
+
+
+func _restore_throw_base() -> void:
+	if _throw_base.is_empty():
+		return
+	if _skeleton != null:
+		for idx: int in _throw_base:
+			var base: Array = _throw_base[idx]
+			_skeleton.set_bone_pose_rotation(idx, base[0])
+			_skeleton.set_bone_pose_position(idx, base[1])
+		_skeleton.force_update_all_bone_transforms()
+	_throw_base.clear()
+
+
+func _cancel_throw(return_to_pose: bool = true) -> void:
+	if not _throw_active:
+		return
+	_restore_cover_grip(true)
+	_restore_throw_base()
+	_throw_active = false
+	_throw_overlay = false
+	_throw_time = 0.0
+	if return_to_pose and _anim != null and not is_dead and not is_dying:
+		if String(_anim.assigned_animation) == _anim_throw:
+			if is_moving:
+				_play_locomotion()
+			else:
+				_play_idle()
+	_update_held_weapon_visual()
+
+
+func _update_throw(delta: float) -> void:
+	if not _throw_active:
+		return
+	if is_dead or is_dying or _anim == null or _skeleton == null:
+		_cancel_throw(false)
+		return
+	if not _throw_overlay and String(_anim.assigned_animation) != _anim_throw:
+		_cancel_throw(false)
+		return
+	_throw_time += delta
+	var anim := _anim.get_animation(_anim_throw)
+	var length := anim.length
+	if not _throw_did_release and _throw_time >= THROW_RELEASE_TIME:
+		_throw_did_release = true
+		throw_released.emit()
+	if not _throw_active:
+		return
+	if not _throw_overlay:
+		if _throw_time >= length - ANIM_BLEND:
+			_cancel_throw()
+		return
+	if _throw_time >= length:
+		_cancel_throw()
+		return
+
+	var weight := smoothstep(0.0, 1.0, clampf(_throw_time / ANIM_BLEND, 0.0, 1.0))
+	weight *= smoothstep(0.0, 1.0, clampf((length - _throw_time) / FIRE_OVERLAY_BLEND_OUT, 0.0, 1.0))
+	var t := clampf(_throw_time, 0.0, length)
+	for idx: int in _upper_bones:
+		_throw_base[idx] = [
+			_skeleton.get_bone_pose_rotation(idx),
+			_skeleton.get_bone_pose_position(idx),
+		]
+		if _throw_tracks.has(idx):
+			var tr: Array = _throw_tracks[idx]
+			if int(tr[0]) >= 0:
+				_skeleton.set_bone_pose_rotation(idx, anim.rotation_track_interpolate(int(tr[0]), t))
+			if int(tr[1]) >= 0:
+				_skeleton.set_bone_pose_position(idx, anim.position_track_interpolate(int(tr[1]), t))
+
+	## Preserve the throw direction independently of the current pelvis tilt.
+	var spine := _cover_bone("Spine")
+	if spine >= 0:
+		var chain: Array[int] = []
+		var b := spine
+		while b >= 0:
+			chain.push_front(b)
+			b = _skeleton.get_bone_parent(b)
+		var desired := Quaternion.IDENTITY
+		for idx in chain:
+			var q := _skeleton.get_bone_rest(idx).basis.orthonormalized().get_rotation_quaternion()
+			if _throw_tracks.has(idx) and int(_throw_tracks[idx][0]) >= 0:
+				q = anim.rotation_track_interpolate(int(_throw_tracks[idx][0]), t)
+			desired = desired * q
+		var parent := _skeleton.get_bone_parent(spine)
+		if parent >= 0:
+			_skeleton.force_update_all_bone_transforms()
+			var parent_rot := _skeleton.get_bone_global_pose(parent).basis.orthonormalized().get_rotation_quaternion()
+			desired = parent_rot.inverse() * desired
+		_skeleton.set_bone_pose_rotation(spine, desired.normalized())
+
+	if weight < 1.0:
+		for idx: int in _throw_base:
+			var base: Array = _throw_base[idx]
+			var base_rot: Quaternion = base[0]
+			var base_pos: Vector3 = base[1]
+			_skeleton.set_bone_pose_rotation(idx, base_rot.slerp(_skeleton.get_bone_pose_rotation(idx), weight))
+			_skeleton.set_bone_pose_position(idx, base_pos.lerp(_skeleton.get_bone_pose_position(idx), weight))
+	_skeleton.force_update_all_bone_transforms()
 
 
 func _begin_fire_overlay(clip: String) -> void:
@@ -1851,6 +2087,123 @@ func _apply_fire_overlay_upper() -> void:
 			_skeleton.set_bone_pose_position(bone_i, base_pos.lerp(anim.position_track_interpolate(pos_i, t), weight))
 
 
+func _restore_pistol_fire_base() -> void:
+	if _pistol_fire_base.is_empty():
+		return
+	if _skeleton != null:
+		for idx: int in _pistol_fire_base:
+			var base: Array = _pistol_fire_base[idx]
+			_skeleton.set_bone_pose_rotation(idx, base[0])
+			_skeleton.set_bone_pose_position(idx, base[1])
+		_skeleton.force_update_all_bone_transforms()
+	_pistol_fire_base.clear()
+
+
+func _clear_pistol_fire() -> void:
+	_restore_pistol_fire_base()
+	_pistol_fire_active = false
+	_pistol_fire_time = 0.0
+	_pistol_fire_end = 0.0
+	_pistol_fire_weight = 0.0
+	_pistol_recoil_time = -1.0
+	_pistol_recoil_from = 0.0
+	_pistol_recoil = 0.0
+
+
+func _trigger_pistol_recoil() -> void:
+	if not _pistol_fire_active or _weapon_stance != "pistol" or is_dead or is_dying:
+		return
+	_pistol_recoil_from = _pistol_recoil
+	_pistol_recoil_time = 0.0
+	match held_weapon:
+		"revolver_38":
+			_pistol_recoil_strength = 1.25
+		"uzi":
+			_pistol_recoil_strength = 0.7
+		_:
+			_pistol_recoil_strength = 1.0
+	_pistol_fire_end = maxf(_pistol_fire_end, _pistol_fire_time + PISTOL_RECOIL_DURATION + 0.1)
+
+
+func _pistol_recoil_axis() -> Vector3:
+	var forward := facing_forward_xz()
+	forward.y = 0.0
+	if forward.length_squared() < 0.0001:
+		forward = Vector3(0.0, 0.0, 1.0)
+	return forward.normalized().cross(Vector3.UP).normalized()
+
+
+## Upper body from the standing pistol idle, with procedural recoil on each shot.
+func _update_pistol_fire(delta: float) -> void:
+	if not _pistol_fire_active or _skeleton == null:
+		return
+	if _weapon_stance != "pistol" or is_dead or is_dying:
+		_clear_pistol_fire()
+		return
+	_pistol_fire_time += delta
+	if _pistol_fire_time >= _pistol_fire_end:
+		_pistol_fire_weight = maxf(0.0, _pistol_fire_weight - delta / FIRE_OVERLAY_BLEND_OUT)
+	else:
+		_pistol_fire_weight = minf(1.0, _pistol_fire_weight + delta / FIRE_OVERLAY_BLEND_IN)
+	if _pistol_fire_time >= _pistol_fire_end and _pistol_fire_weight <= 0.0:
+		_clear_pistol_fire()
+		return
+
+	if _pistol_recoil_time >= 0.0:
+		_pistol_recoil_time += delta
+		if _pistol_recoil_time < PISTOL_RECOIL_ATTACK:
+			_pistol_recoil = lerpf(_pistol_recoil_from, _pistol_recoil_strength, _pistol_recoil_time / PISTOL_RECOIL_ATTACK)
+		elif _pistol_recoil_time < PISTOL_RECOIL_DURATION:
+			var recovery := (_pistol_recoil_time - PISTOL_RECOIL_ATTACK) / (PISTOL_RECOIL_DURATION - PISTOL_RECOIL_ATTACK)
+			_pistol_recoil = _pistol_recoil_strength * (1.0 - smoothstep(0.0, 1.0, recovery))
+		else:
+			_pistol_recoil = 0.0
+			_pistol_recoil_time = -1.0
+
+	var weight := smoothstep(0.0, 1.0, _pistol_fire_weight)
+	var keep_crouch := posture == "sit"
+	for idx: int in _pistol_upper:
+		_pistol_fire_base[idx] = [
+			_skeleton.get_bone_pose_rotation(idx),
+			_skeleton.get_bone_pose_position(idx),
+		]
+		if not keep_crouch:
+			var stored: Array = _pistol_upper[idx]
+			_skeleton.set_bone_pose_rotation(idx, stored[0])
+			_skeleton.set_bone_pose_position(idx, stored[1])
+	_skeleton.force_update_all_bone_transforms()
+
+	## Keep the standing upper-body direction regardless of the pelvis tilt in this posture.
+	var spine := _cover_bone("Spine")
+	if spine >= 0 and not keep_crouch:
+		var local := _pistol_fire_spine
+		var parent := _skeleton.get_bone_parent(spine)
+		if parent >= 0:
+			var parent_rot := _skeleton.get_bone_global_pose(parent).basis.orthonormalized().get_rotation_quaternion()
+			local = parent_rot.inverse() * _pistol_fire_spine
+		_skeleton.set_bone_pose_rotation(spine, local.normalized())
+
+	var recoil := _pistol_recoil
+	if recoil > 0.0:
+		var axis := _pistol_recoil_axis()
+		var forward := Vector3.UP.cross(axis).normalized()
+		var offset := (-forward * 0.045 + Vector3.UP * 0.025) * recoil
+		for side: String in ["Left", "Right"]:
+			_move_cover_hand(side, offset)
+			var hand := _cover_bone(side + "Hand")
+			if hand >= 0:
+				_rotate_cover_bone(hand, Basis(axis, deg_to_rad(PISTOL_RECOIL_HAND_DEG) * recoil))
+
+	if weight < 1.0:
+		for idx: int in _pistol_fire_base:
+			var base: Array = _pistol_fire_base[idx]
+			var base_rot: Quaternion = base[0]
+			var base_pos: Vector3 = base[1]
+			_skeleton.set_bone_pose_rotation(idx, base_rot.slerp(_skeleton.get_bone_pose_rotation(idx), weight))
+			_skeleton.set_bone_pose_position(idx, base_pos.lerp(_skeleton.get_bone_pose_position(idx), weight))
+	_skeleton.force_update_all_bone_transforms()
+
+
 func _face_toward(world_target: Vector3) -> void:
 	if _model_root == null:
 		return
@@ -1938,6 +2291,8 @@ func _process(delta: float) -> void:
 	var standing_reload := _anim != null and _anim_rifle_stand_reload != "" and String(_anim.current_animation) == _anim_rifle_stand_reload
 	_stand_reload_weapon_weight = move_toward(_stand_reload_weapon_weight, 1.0 if standing_reload else 0.0, delta / ANIM_BLEND)
 	_restore_cover_grip(true)
+	_restore_pistol_fire_base()
+	_restore_throw_base()
 	if _anim != null and _anim.active:
 		_anim.advance(delta)
 		if _fire_retime_clip != "":
@@ -1960,6 +2315,8 @@ func _process(delta: float) -> void:
 			if _fire_overlay_returning and _fire_overlay_weight <= 0.0:
 				_clear_fire_overlay()
 	_update_knife_attack_weight(delta)
+	_update_throw(delta)
+	_update_pistol_fire(delta)
 	_update_held_weapon_visual()
 	_update_fire_aim(delta)
 	_update_ui_height(delta)
@@ -2211,6 +2568,9 @@ func preview_set_moving(moving: bool) -> void:
 
 
 func set_posture(value: String) -> void:
+	var next_posture := value if value in ["sit", "cover", "run"] else "stand"
+	if _throw_active and next_posture != posture:
+		_cancel_throw()
 	match value:
 		"sit":
 			posture = "sit"
@@ -2222,6 +2582,8 @@ func set_posture(value: String) -> void:
 			posture = "stand"
 	if posture != "sit" and posture != "run":
 		_clear_fire_overlay()
+	if posture == "cover" and _pistol_fire_active:
+		_pistol_fire_end = minf(_pistol_fire_end, _pistol_fire_time)
 	if not is_dying and not is_dead:
 		_apply_posture_visual()
 		if is_moving:
@@ -2257,7 +2619,11 @@ func play_death(death_yaw: float = NAN) -> void:
 		return
 	is_dying = true
 	is_dead = true
+	_cancel_throw(false)
 	_clear_fire_overlay()
+	if _pistol_fire_active:
+		_restore_cover_grip(true)
+		_clear_pistol_fire()
 	clear_aim_preview()
 	if _move_tween != null and is_instance_valid(_move_tween):
 		_move_tween.kill()
@@ -2298,9 +2664,38 @@ func _on_death_finished() -> void:
 	if _aim_label:
 		_aim_label.visible = false
 	_clear_overlay()
+	_spawn_blood_puddle()
+
+
+func _spawn_blood_puddle() -> void:
+	_clear_blood_puddle()
+	var host: Node = get_parent()
+	if host == null:
+		host = self
+	var puddle: Node3D = BloodPuddle.new()
+	host.add_child(puddle)
+	var at := global_position
+	if _skeleton != null and _hips_bone >= 0:
+		_skeleton.force_update_all_bone_transforms()
+		at = _skeleton.to_global(_skeleton.get_bone_global_pose(_hips_bone).origin)
+		var spine := _skeleton.find_bone(model_settings.bone_prefix + "Spine")
+		if spine >= 0:
+			var spine_at: Vector3 = _skeleton.to_global(_skeleton.get_bone_global_pose(spine).origin)
+			at = (at + spine_at) * 0.5
+	at.y = global_position.y + 0.025
+	puddle.global_position = at
+	_blood_puddle = puddle
+
+
+func _clear_blood_puddle() -> void:
+	if _blood_puddle != null and is_instance_valid(_blood_puddle):
+		_blood_puddle.queue_free()
+	_blood_puddle = null
 
 
 func _reset_alive_visual() -> void:
+	_clear_blood_puddle()
+	_cancel_throw(false)
 	is_dead = false
 	is_dying = false
 	is_moving = false

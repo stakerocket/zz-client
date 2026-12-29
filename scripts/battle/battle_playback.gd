@@ -1,6 +1,7 @@
 extends RefCounted
 
 ## Turn playback. Planning and network stay on the controller.
+const GrenadeFX := preload("res://effects/grenade_fx.gd")
 var c
 var _timeline: Array = []
 ## Latest server result already shown for each unit, to keep HP consistent
@@ -68,6 +69,12 @@ func _start_timeline_clock(list: Array, clock: int, rewound: Dictionary) -> void
 			if _shot_fx_clock(e) == clock:
 				_launch_shoot_fx(e)
 			continue
+		if t == "throw":
+			if maxi(1, int(e.get("clock", 1))) == clock:
+				c._shot_fx_pending += 1
+				e["_fx_started"] = true
+				_run_throw_fx(e)
+			continue
 		if t == "medkit":
 			# Short heal flash starts on the last clock of the medkit action.
 			if maxi(1, int(e.get("clock", _event_start_clock(e)))) == clock:
@@ -120,7 +127,8 @@ func _await_clock_shots(list: Array, clock: int) -> void:
 		if typeof(ev) != TYPE_DICTIONARY:
 			continue
 		var e: Dictionary = ev
-		if _is_shot_type(str(e.get("type", ""))) and int(e.get("clock", 0)) == clock:
+		var kind := str(e.get("type", ""))
+		if (_is_shot_type(kind) or kind == "throw") and int(e.get("clock", 0)) == clock:
 			waiting = true
 			break
 	if not waiting:
@@ -304,6 +312,116 @@ func _run_shoot_fx(e: Dictionary) -> void:
 		c._shot_fx_pending = maxi(0, c._shot_fx_pending - 1)
 
 
+func _run_throw_fx(e: Dictionary) -> void:
+	await _play_throw_event(e)
+	if is_instance_valid(c):
+		_release_attack(e)
+		c._shot_fx_pending = maxi(0, c._shot_fx_pending - 1)
+
+
+func _play_throw_event(e: Dictionary) -> void:
+	var actor_id := str(e.get("actor_id", ""))
+	var actor: ZZUnitView = c.unit_nodes.get(actor_id)
+	var g: Dictionary = e.get("grenade", {}) if typeof(e.get("grenade")) == TYPE_DICTIONARY else {}
+	var from := Vector2i(int(e.get("from_x", 0)), int(e.get("from_y", 0)))
+	var to := Vector2i(int(e.get("to_x", 0)), int(e.get("to_y", 0)))
+	var aim := Vector2i(int(g.get("aim_x", to.x)), int(g.get("aim_y", to.y)))
+	var blocked := bool(e.get("hit_wall", false))
+	var wall := Vector2i(int(g.get("wall_x", to.x)), int(g.get("wall_y", to.y)))
+	var parent: Node3D = c.units_root if c.units_root != null else c.grid
+	if parent == null or c.grid == null:
+		_finish_throw_event(e)
+		return
+
+	var fx: Node3D = GrenadeFX.new()
+	fx.explosion_radius = int(g.get("radius", 1))
+	parent.add_child(fx)
+	var start: Vector3 = c.grid.to_global(c.grid.grid_to_world(from.x, from.y)) + Vector3(0, 1.5, 0)
+	var animated := false
+	if actor != null and is_instance_valid(actor) and not actor.is_dead and not actor.is_dying:
+		if aim != from:
+			actor.face_world(c.grid.grid_to_world(aim.x, aim.y))
+		animated = actor.play_throw()
+		if animated:
+			fx.hold(actor)
+
+	if animated:
+		var released := {"done": false}
+		var on_release := func() -> void:
+			released["done"] = true
+		actor.throw_released.connect(on_release, CONNECT_ONE_SHOT)
+		var elapsed := 0.0
+		while not bool(released["done"]):
+			if not is_instance_valid(c) or not c.is_inside_tree() or not is_instance_valid(fx) or fx.is_queued_for_deletion():
+				if is_instance_valid(actor) and actor.throw_released.is_connected(on_release):
+					actor.throw_released.disconnect(on_release)
+				return
+			if not is_instance_valid(actor) or not actor._throw_active:
+				break
+			await c.get_tree().process_frame
+			if not is_instance_valid(c) or not c.is_inside_tree():
+				return
+			elapsed += c.get_process_delta_time()
+			if elapsed > ZZUnitView.THROW_RELEASE_TIME + 0.5:
+				break
+		if is_instance_valid(actor) and actor.throw_released.is_connected(on_release):
+			actor.throw_released.disconnect(on_release)
+
+	if not is_instance_valid(c) or not c.is_inside_tree() or not is_instance_valid(fx) or fx.is_queued_for_deletion():
+		return
+	if actor != null and is_instance_valid(actor):
+		start = actor.punch_world()
+	fx.launch(
+		start,
+		c.grid.to_global(c.grid.grid_to_world(to.x, to.y)),
+		blocked,
+		c.grid.to_global(c.grid.grid_to_world(wall.x, wall.y))
+	)
+	if actor_id == c.your_id:
+		c._consume_grenade_visual(str(e.get("item_id", "")), int(g.get("remaining", 0)))
+	_release_attack(e)
+
+	while is_instance_valid(fx) and not fx.is_queued_for_deletion() and not fx.landed:
+		await c.get_tree().process_frame
+		if not is_instance_valid(c) or not c.is_inside_tree():
+			return
+	if not is_instance_valid(fx) or fx.is_queued_for_deletion():
+		return
+	_finish_throw_event(e)
+
+
+func _finish_throw_event(e: Dictionary) -> void:
+	if bool(e.get("_fx_result", false)):
+		return
+	e["_fx_result"] = true
+	var g: Variant = e.get("grenade", {})
+	if typeof(g) != TYPE_DICTIONARY:
+		return
+	var center: Vector3 = c.grid.to_global(c.grid.grid_to_world(int(e.get("to_x", 0)), int(e.get("to_y", 0))))
+	for h in c._as_array(g.get("hits", [])):
+		if typeof(h) != TYPE_DICTIONARY:
+			continue
+		var pid := str(h.get("target_id", ""))
+		var target: ZZUnitView = c.unit_nodes.get(pid)
+		var hp_after := _consistent_hp(pid, e, int(h.get("hp_after", 0)))
+		var damage := int(h.get("damage", 0))
+		if target != null and is_instance_valid(target) and not target.is_dead and not target.is_dying:
+			target.prepare_death()
+			var result := {
+				"type": "shoot",
+				"target_id": pid,
+				"damage": damage,
+				"hp_after": hp_after,
+			}
+			c._present_shot_result_now(result, center + Vector3(0, 0.3, 0), _has_unreleased_attack(pid))
+		else:
+			if c.players.has(pid):
+				c.players[pid]["hp"] = hp_after
+			if pid == c.your_id:
+				c.local_hp = hp_after
+				c.hp_changed.emit(c.local_hp)
+
+
 func _await_shot_fx() -> void:
 	while c._shot_fx_pending > 0:
 		await c.get_tree().process_frame
@@ -444,7 +562,7 @@ func _has_unreleased_attack(pid: String) -> bool:
 			continue
 		var other: Dictionary = ev
 		if (
-			_is_shot_type(str(other.get("type", "")))
+			(_is_shot_type(str(other.get("type", ""))) or str(other.get("type", "")) == "throw")
 			and str(other.get("actor_id", "")) == pid
 			and bool(other.get("_fx_started", false))
 			and not bool(other.get("_fx_released", false))

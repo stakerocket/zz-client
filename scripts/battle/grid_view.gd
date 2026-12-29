@@ -23,6 +23,7 @@ signal tile_hovered(grid_pos: Vector2i)
 
 var _highlight: Vector2i = Vector2i(-1, -1)
 var _walls: Dictionary = {} # "x,y" -> kind string
+var _wall_objects: Dictionary = {} # "x,y" -> object id, shared by all hexes of one prop
 var _wall_props: Dictionary = {} # "x,y" -> visual prop node
 var _impact_faces: Dictionary = {} # Mesh instance id -> triangles
 var _path_cells: Array = [] # Vector2i including start
@@ -235,6 +236,17 @@ func ground_plane_size() -> Vector2:
 	return Vector2(e.x * 2.0, e.z * 2.0)
 
 
+func set_ground_look(texture_path: String, color: Color) -> void:
+	if _mat_ground == null:
+		return
+	if texture_path != "" and ResourceLoader.exists(texture_path):
+		_mat_ground.albedo_texture = load(texture_path) as Texture2D
+		_mat_ground.albedo_color = Color.WHITE
+	else:
+		_mat_ground.albedo_texture = null
+		_mat_ground.albedo_color = color
+
+
 func ground_texel_size() -> Vector2i:
 	if _mat_ground != null and _mat_ground.albedo_texture != null:
 		var t := _mat_ground.albedo_texture
@@ -244,6 +256,10 @@ func ground_texel_size() -> Vector2i:
 
 func is_hex_neighbor(a: Vector2i, b: Vector2i) -> bool:
 	return ZZLos.is_hex_neighbor(a.x, a.y, b.x, b.y)
+
+
+func hovered_cell() -> Vector2i:
+	return _hover_cell
 
 
 func set_highlight(pos: Vector2i) -> void:
@@ -419,6 +435,7 @@ func update_occlusion_fade(cam: Camera3D, unit_feet: Array) -> void:
 
 func set_walls(list: Array) -> void:
 	_walls.clear()
+	_wall_objects.clear()
 	for w in list:
 		if typeof(w) != TYPE_DICTIONARY:
 			continue
@@ -426,14 +443,38 @@ func set_walls(list: Array) -> void:
 		var kind := str(wd.get("kind", "concrete_barrier_wall"))
 		if kind == "":
 			kind = "concrete_barrier_wall"
-		_walls[ZZLos.wall_key(int(wd.get("x", 0)), int(wd.get("y", 0)))] = kind
+		var key := ZZLos.wall_key(int(wd.get("x", 0)), int(wd.get("y", 0)))
+		_walls[key] = kind
+		## Same identity as server Obstacle: kind + object number.
+		_wall_objects[key] = "%s#%d" % [kind, int(wd.get("obj", 0))]
 	_rebuild_walls()
+	if _obstacle_clear_on:
+		_rebuild_overlay()
+
+
+func set_editor_objects(objects: Array) -> void:
+	## One mesh per authored object so neighboring props stay separately selectable.
+	_walls.clear()
+	_wall_objects.clear()
+	for i in objects.size():
+		var obj: Variant = objects[i]
+		if typeof(obj) != TYPE_DICTIONARY:
+			continue
+		var kind := str(obj.get("kind", "concrete_barrier"))
+		if kind == "":
+			kind = "concrete_barrier"
+		for c in obj.get("cells", []):
+			var key := ZZLos.wall_key(int(c.x), int(c.y))
+			_walls[key] = kind
+			_wall_objects[key] = "%s#%d" % [kind, i]
+	_rebuild_editor_walls(objects)
 	if _obstacle_clear_on:
 		_rebuild_overlay()
 
 
 func clear_walls() -> void:
 	_walls.clear()
+	_wall_objects.clear()
 	_rebuild_walls()
 	if _obstacle_clear_on:
 		_rebuild_overlay()
@@ -445,6 +486,31 @@ func has_wall(x: int, y: int) -> bool:
 
 func wall_kind(x: int, y: int) -> String:
 	return str(_walls.get(ZZLos.wall_key(x, y), ""))
+
+
+func wall_prop_at(x: int, y: int) -> Node3D:
+	var node: Variant = _wall_props.get(ZZLos.wall_key(x, y))
+	if node is Node3D and is_instance_valid(node):
+		return node
+	return null
+
+
+func make_editor_prop(kind: String, cells: Array) -> Node3D:
+	## Editor ghost / preview: same mesh the battle grid would spawn for this footprint.
+	var typed: Array[Vector2i] = []
+	for c in cells:
+		if c is Vector2i:
+			typed.append(c)
+		elif typeof(c) == TYPE_DICTIONARY:
+			typed.append(Vector2i(int(c.x), int(c.y)))
+	if typed.is_empty():
+		return null
+	var bucket := _prop_bucket(kind)
+	if bucket == "window":
+		var node := _make_wall_node(kind, typed[0].x, typed[0].y)
+		node.position = grid_to_world(typed[0].x, typed[0].y)
+		return node
+	return _spawn_prop_cluster(bucket, typed)
 
 
 func obstacle_impact_color(x: int, y: int) -> Color:
@@ -600,6 +666,10 @@ func obstacle_impact_point(x: int, y: int, from: Vector3, desired_y: float) -> V
 
 func walls_dict() -> Dictionary:
 	return _walls
+
+
+func wall_objects_dict() -> Dictionary:
+	return _wall_objects
 
 
 func screen_to_ground(screen_pos: Vector2) -> Vector3:
@@ -891,8 +961,9 @@ func _rebuild_walls() -> void:
 		_walls_root.remove_child(old)
 		old.free()
 	_walls_root.visible = not _obstacle_clear_on
-	## kind → cells; multi-cell props cluster into one mesh (or stack) each.
-	var prop_cells: Dictionary = {} # kind -> Array[Vector2i]
+	## Hexes of one object become one mesh (or stack), even when another prop touches it.
+	var prop_cells: Dictionary = {} # object id -> Array[Vector2i]
+	var prop_kinds: Dictionary = {} # object id -> mesh kind
 	for key in _walls.keys():
 		var parts: PackedStringArray = str(key).split(",")
 		if parts.size() < 2:
@@ -903,18 +974,20 @@ func _rebuild_walls() -> void:
 		## Legacy block / block_wall / half / full use the concrete_barrier mesh.
 		var bucket := _prop_bucket(kind)
 		if bucket == "concrete_barrier" or bucket == "car" or bucket == "concrete_barrier_wall" or bucket == "shop_office":
-			if not prop_cells.has(bucket):
-				prop_cells[bucket] = []
-			(prop_cells[bucket] as Array).append(Vector2i(x, y))
+			var object_id: Variant = _wall_objects[key]
+			if not prop_cells.has(object_id):
+				prop_cells[object_id] = []
+				prop_kinds[object_id] = bucket
+			(prop_cells[object_id] as Array).append(Vector2i(x, y))
 			continue
 		var node := _make_wall_node(kind, x, y)
 		node.position = grid_to_world(x, y)
 		_walls_root.add_child(node)
 		_wall_props[key] = node
-	for kind in prop_cells.keys():
-		var k := str(kind)
+	for object_id in prop_cells.keys():
+		var k := str(prop_kinds[object_id])
 		var want := _prop_kind_footprint(k)
-		var cells: Array = prop_cells[kind]
+		var cells: Array = prop_cells[object_id]
 		for cluster in _cluster_prop_cells(cells):
 			## Split merged neighbors into exact kind rects (2×1 / 5×2 / 10×6) so mesh ↔ black hexes match.
 			var covered: Dictionary = {}
@@ -936,6 +1009,38 @@ func _rebuild_walls() -> void:
 				var pad := _spawn_blocker_pad(cell)
 				_walls_root.add_child(pad)
 				_wall_props[ZZLos.wall_key(cell.x, cell.y)] = pad
+	_cache_wall_meshes()
+
+
+func _rebuild_editor_walls(objects: Array) -> void:
+	if _walls_root == null:
+		return
+	_wall_props.clear()
+	_impact_faces.clear()
+	while _walls_root.get_child_count() > 0:
+		var old: Node = _walls_root.get_child(0)
+		_walls_root.remove_child(old)
+		old.free()
+	_walls_root.visible = not _obstacle_clear_on
+	for obj in objects:
+		if typeof(obj) != TYPE_DICTIONARY:
+			continue
+		var kind := str(obj.get("kind", ""))
+		var typed: Array[Vector2i] = []
+		for c in obj.get("cells", []):
+			typed.append(Vector2i(int(c.x), int(c.y)))
+		if typed.is_empty():
+			continue
+		var prop := make_editor_prop(kind, typed)
+		if prop != null:
+			_walls_root.add_child(prop)
+			for cell in typed:
+				_wall_props[ZZLos.wall_key(cell.x, cell.y)] = prop
+			continue
+		for cell2 in typed:
+			var pad := _spawn_blocker_pad(cell2)
+			_walls_root.add_child(pad)
+			_wall_props[ZZLos.wall_key(cell2.x, cell2.y)] = pad
 	_cache_wall_meshes()
 
 

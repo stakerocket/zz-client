@@ -24,7 +24,7 @@ func _init() -> void:
 		quit(1)
 		return
 	doc.from_dict(parsed)
-	if doc.objects.size() < 1 or doc.spawns.size() != 2:
+	if doc.objects.size() < 1:
 		push_error("sample content lost")
 		quit(1)
 		return
@@ -42,13 +42,6 @@ func _init() -> void:
 	doc.resize(72, 62)
 	if doc.width != 72 or doc.height != 62:
 		push_error("grow failed")
-		quit(1)
-		return
-	if doc.spawns.size() != 1:
-		# p2 at 8,2 survives 40x30; after shrink both spawns stay. Keep check loose after grow.
-		pass
-	if doc.spawns.is_empty():
-		push_error("spawns lost")
 		quit(1)
 		return
 	var report: Dictionary = doc.local_report()
@@ -79,5 +72,5 @@ func _init() -> void:
 		push_error(str(again_report))
 		quit(1)
 		return
-	print("map round-trip ok objects=", again.objects.size(), " spawns=", again.spawns.size(), " sample_kind=", str(barrier.get("kind", "")))
+	print("map round-trip ok objects=", again.objects.size(), " sample_kind=", str(barrier.get("kind", "")))
 	quit(0)

@@ -16,8 +16,6 @@ var background := {
 	"color": "#3a342c",
 	"bind": "grid",
 }
-var surfaces: Array = []
-var spawns: Array = []
 var objects: Array = []
 var unknown: Array = []
 
@@ -73,21 +71,9 @@ func resize(new_w: int, new_h: int) -> Array:
 			kept_obj.append(obj)
 		else:
 			notes.append("Объект %s обрезан краем" % str(obj.get("kind", "")))
-	var kept_spawn: Array = []
-	for sp in spawns:
-		if in_bounds(int(sp.x), int(sp.y), new_w, new_h):
-			kept_spawn.append(sp)
-		else:
-			notes.append("Спавн %s обрезан краем" % str(sp.get("id", "")))
-	var kept_surf: Array = []
-	for s in surfaces:
-		if in_bounds(int(s.x), int(s.y), new_w, new_h):
-			kept_surf.append(s)
 	width = new_w
 	height = new_h
 	objects = kept_obj
-	spawns = kept_spawn
-	surfaces = kept_surf
 	return notes
 
 
@@ -112,44 +98,7 @@ func erase_at(x: int, y: int) -> bool:
 	if idx >= 0:
 		objects.remove_at(idx)
 		return true
-	for i in spawns.size():
-		if int(spawns[i].x) == x and int(spawns[i].y) == y:
-			spawns.remove_at(i)
-			return true
-	for i in surfaces.size():
-		if int(surfaces[i].x) == x and int(surfaces[i].y) == y:
-			surfaces.remove_at(i)
-			return true
 	return false
-
-
-func place_spawn(spawn_id: String, x: int, y: int) -> String:
-	if not in_bounds(x, y):
-		return "Спавн вне карты"
-	if cell_object_index(x, y) >= 0:
-		return "Спавн на объекте"
-	for i in spawns.size():
-		if str(spawns[i].id) == spawn_id:
-			spawns[i] = {"id": spawn_id, "x": x, "y": y}
-			return ""
-		if int(spawns[i].x) == x and int(spawns[i].y) == y:
-			return "Клетка спавна занята"
-	spawns.append({"id": spawn_id, "x": x, "y": y})
-	return ""
-
-
-func place_surface(kind: String, x: int, y: int) -> void:
-	if not in_bounds(x, y):
-		return
-	for i in surfaces.size():
-		if int(surfaces[i].x) == x and int(surfaces[i].y) == y:
-			if kind == "dirt":
-				surfaces.remove_at(i)
-			else:
-				surfaces[i] = {"x": x, "y": y, "kind": kind}
-			return
-	if kind != "dirt":
-		surfaces.append({"x": x, "y": y, "kind": kind})
 
 
 func place_object(kind: String, start: Vector2i, rot: int) -> String:
@@ -159,9 +108,6 @@ func place_object(kind: String, start: Vector2i, rot: int) -> String:
 	for c in cells:
 		if cell_object_index(c.x, c.y) >= 0:
 			return "Клетка занята"
-		for sp in spawns:
-			if int(sp.x) == c.x and int(sp.y) == c.y:
-				return "Клетка занята спавном"
 	var packed: Array = []
 	for c in cells:
 		packed.append({"x": c.x, "y": c.y})
@@ -171,6 +117,94 @@ func place_object(kind: String, start: Vector2i, rot: int) -> String:
 		return int(a.y) < int(b.y)
 	)
 	objects.append({"kind": kind, "rot": posmod(rot, 6), "cells": packed})
+	return ""
+
+
+func shift_object(index: int, from_cell: Vector2i, to_cell: Vector2i) -> String:
+	if index < 0 or index >= objects.size():
+		return "Нет объекта"
+	if from_cell == to_cell:
+		return ""
+	var src := ZZLos.offset_to_axial(from_cell.x, from_cell.y)
+	var dst := ZZLos.offset_to_axial(to_cell.x, to_cell.y)
+	var dq := dst.x - src.x
+	var dr := dst.y - src.y
+	var moved: Array[Vector2i] = []
+	var seen := {}
+	for c in objects[index].get("cells", []):
+		var axial := ZZLos.offset_to_axial(int(c.x), int(c.y))
+		var off := ZZLos.axial_to_offset(axial.x + dq, axial.y + dr)
+		if not in_bounds(off.x, off.y):
+			return "Объект не помещается"
+		var key := "%d,%d" % [off.x, off.y]
+		if seen.has(key):
+			return "Объект не помещается"
+		seen[key] = true
+		moved.append(off)
+	for i in objects.size():
+		if i == index:
+			continue
+		for c in objects[i].get("cells", []):
+			if seen.has("%d,%d" % [int(c.x), int(c.y)]):
+				return "Клетка занята"
+	var packed: Array = []
+	for c in moved:
+		packed.append({"x": c.x, "y": c.y})
+	objects[index]["cells"] = packed
+	return ""
+
+
+func object_start(index: int) -> Vector2i:
+	if index < 0 or index >= objects.size():
+		return Vector2i(-1, -1)
+	var kind := str(objects[index].get("kind", ""))
+	var rot := int(objects[index].get("rot", 0))
+	var want := {}
+	for c in objects[index].get("cells", []):
+		want["%d,%d" % [int(c.x), int(c.y)]] = true
+	for c in objects[index].get("cells", []):
+		var start := Vector2i(int(c.x), int(c.y))
+		var fp := footprint_cells(kind, start, rot)
+		if fp.size() != want.size():
+			continue
+		var same := true
+		for p in fp:
+			if not want.has("%d,%d" % [p.x, p.y]):
+				same = false
+				break
+		if same:
+			return start
+	if objects[index].get("cells", []).is_empty():
+		return Vector2i(-1, -1)
+	var first: Dictionary = objects[index].cells[0]
+	return Vector2i(int(first.x), int(first.y))
+
+
+func rotate_object(index: int) -> String:
+	if index < 0 or index >= objects.size():
+		return "Нет объекта"
+	var kind := str(objects[index].get("kind", ""))
+	var start := object_start(index)
+	if start.x < 0:
+		return "Нет объекта"
+	var next_rot := posmod(int(objects[index].get("rot", 0)) + 1, 6)
+	var cells := footprint_cells(kind, start, next_rot)
+	if cells.is_empty():
+		return "Объект не помещается"
+	var seen := {}
+	for c in cells:
+		seen["%d,%d" % [c.x, c.y]] = true
+	for i in objects.size():
+		if i == index:
+			continue
+		for c in objects[i].get("cells", []):
+			if seen.has("%d,%d" % [int(c.x), int(c.y)]):
+				return "Клетка занята"
+	var packed: Array = []
+	for c in cells:
+		packed.append({"x": c.x, "y": c.y})
+	objects[index]["rot"] = next_rot
+	objects[index]["cells"] = packed
 	return ""
 
 
@@ -229,10 +263,17 @@ func walls_dict() -> Dictionary:
 	return walls
 
 
+## wall_key -> object index, so LoS can tell one prop from two touching ones.
+func object_ids_dict() -> Dictionary:
+	var ids := {}
+	for i in objects.size():
+		for c in objects[i].get("cells", []):
+			ids[ZZLos.wall_key(int(c.x), int(c.y))] = i
+	return ids
+
+
 func to_dict() -> Dictionary:
 	var objs: Array = objects.duplicate(true)
-	var sps: Array = spawns.duplicate(true)
-	var surfs: Array = surfaces.duplicate(true)
 	for obj in objs:
 		var cells: Array = obj.get("cells", [])
 		cells.sort_custom(func(a, b):
@@ -252,23 +293,14 @@ func to_dict() -> Dictionary:
 			return int(ac.y) < int(bc.y)
 		return int(a.get("rot", 0)) < int(b.get("rot", 0))
 	)
-	sps.sort_custom(func(a, b): return str(a.id) < str(b.id))
-	surfs.sort_custom(func(a, b):
-		if int(a.y) != int(b.y):
-			return int(a.y) < int(b.y)
-		return int(a.x) < int(b.x)
-	)
 	var out := {
 		"version": VERSION,
 		"id": id,
 		"name": map_name,
 		"grid": {"width": width, "height": height, "layout": LAYOUT},
 		"background": background.duplicate(true),
-		"spawns": sps,
 		"objects": objs,
 	}
-	if not surfs.is_empty():
-		out["surfaces"] = surfs
 	return out
 
 
@@ -294,12 +326,6 @@ func from_dict(data: Dictionary) -> Array:
 		"color": str(bg.get("color", "#3a342c")),
 		"bind": str(bg.get("bind", "grid")),
 	}
-	surfaces = []
-	for s in data.get("surfaces", []):
-		surfaces.append({"x": int(s.x), "y": int(s.y), "kind": str(s.kind)})
-	spawns = []
-	for sp in data.get("spawns", []):
-		spawns.append({"id": str(sp.id), "x": int(sp.x), "y": int(sp.y)})
 	objects = []
 	for obj in data.get("objects", []):
 		var kind := str(obj.get("kind", ""))
@@ -340,7 +366,6 @@ func _migrate_walls(data: Dictionary) -> Dictionary:
 			"layout": LAYOUT,
 		},
 		"background": background,
-		"spawns": data.get("spawns", []),
 		"objects": objs,
 	}
 
@@ -363,10 +388,4 @@ func local_report() -> Dictionary:
 			elif occupied.has(key):
 				errors.append("Коллизия на %s" % key)
 			occupied[key] = kind
-	for sp in spawns:
-		var key := "%d,%d" % [int(sp.x), int(sp.y)]
-		if not in_bounds(int(sp.x), int(sp.y)):
-			errors.append("Спавн %s вне карты" % str(sp.id))
-		elif occupied.has(key):
-			errors.append("Спавн %s на объекте" % str(sp.id))
 	return {"ok": errors.is_empty() and unknown.is_empty(), "errors": errors, "unknown": unknown.duplicate()}

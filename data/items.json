@@ -137,6 +137,25 @@
       }
     },
     {
+      "id": "rgd5",
+      "type": "grenade",
+      "name": "РГД-5",
+      "weight": 0.3,
+      "params": {
+        "min_level": 3,
+        "range": 8,
+        "radius": 2,
+        "damage_min": 70,
+        "damage_max": 80,
+        "edge_damage_percent": 33.333333,
+        "accuracy": 0.8,
+        "accuracy_penalty_per_hex": 0.02,
+        "use_ap": 5,
+        "quick_slot": true,
+        "quick_aim": true
+      }
+    },
+    {
       "id": "medkit_small",
       "type": "medkit",
       "name": "Аптечка",

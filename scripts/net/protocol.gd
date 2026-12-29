@@ -58,6 +58,13 @@ static func posture_action(posture: String) -> Dictionary:
 	return {"type": "posture", "posture": posture}
 
 
+static func throw_action(item_id: String, x: int, y: int, target_id: String = "") -> Dictionary:
+	var act := {"type": "throw", "item_id": item_id, "x": x, "y": y}
+	if target_id != "":
+		act["target_id"] = target_id
+	return act
+
+
 static func medkit_action() -> Dictionary:
 	return {"type": "medkit"}
 

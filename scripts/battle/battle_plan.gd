@@ -1,6 +1,7 @@
 extends RefCounted
 
 ## One walk of the planned queue. Recompute, history and run streak all use it.
+const GrenadePreview := preload("res://scripts/battle/grenade_preview.gd")
 var host
 var streak: int = 0
 var yaw: float = 0.0
@@ -109,6 +110,19 @@ func apply_action(act: Dictionary) -> void:
 			host.local_ap -= host.posture_cost
 			streak = 0
 			step["posture"] = host.local_posture
+		"throw":
+			var throw_id := str(act.get("item_id", ""))
+			var throw_params: Dictionary = ZZLos.item_def(throw_id).get("params", {})
+			host.local_ap -= int(throw_params.get("use_ap", 0))
+			streak = 0
+			if host.unit_nodes.has(host.your_id) and host.grid != null:
+				var throw_uv: ZZUnitView = host.unit_nodes[host.your_id]
+				var throw_to := Vector2i(int(act.get("x", 0)), int(act.get("y", 0)))
+				if throw_uv != null and is_instance_valid(throw_uv) and throw_to != host.local_pos:
+					yaw = throw_uv.yaw_toward(
+						host.grid.grid_to_world(host.local_pos.x, host.local_pos.y),
+						host.grid.grid_to_world(throw_to.x, throw_to.y)
+					)
 		"medkit":
 			host.local_ap -= host.medkit_cost
 			host.local_medkits = maxi(0, host.local_medkits - 1)
@@ -220,6 +234,18 @@ func history_lines() -> Array:
 				elif posture == "run":
 					pose = "бег"
 				lines.append("Стойка: %s" % pose)
+			"throw":
+				var gid := str(act.get("item_id", ""))
+				var gdef: Dictionary = ZZLos.item_def(gid)
+				var gp: Dictionary = gdef.get("params", {})
+				var gfrom: Vector2i = step.get("pos", host.local_pos)
+				var gto := Vector2i(int(act.get("x", 0)), int(act.get("y", 0)))
+				var gout: Dictionary = GrenadePreview.evaluate(
+					host.grid, gid, gfrom, gto,
+					host._player_stat(host.players.get(host.your_id, {}), "accuracy")
+				)
+				var gresult := "стена" if bool(gout["blocked"]) else "%d%%" % roundi(float(gout["chance"]) * 100.0)
+				lines.append("Бросок %s → (%d,%d) (%s) · %d ОД" % [str(gdef.get("name", gid)), gto.x, gto.y, gresult, int(gp.get("use_ap", 0))])
 			"medkit":
 				lines.append("Аптечка (+%d–%d ХП) · %d ОД" % [host.medkit_heal_min, host.medkit_heal_max, host.medkit_cost])
 			"reload":

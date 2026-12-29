@@ -65,6 +65,7 @@ var _switch_weapon_cost: int = 1
 var _switch_look_ok: bool = true
 var _active_weapon_look_ok: bool = true
 var _active_weapon_idx: int = 0
+var _quick_aim_active: bool = false
 var _weapon_slots: Array = [] # Dictionaries: id, shoot_ap, reload_ap, ammo_in_mag, ammo_reserve
 var _weapon2_btn: Button
 var enemy_dossier: ZZEnemyDossier
@@ -716,14 +717,22 @@ func set_medkit_affordance(can_press: bool, look_affordable: bool) -> void:
 			set_quick_affordance(i, can_press, look_affordable)
 
 
-func set_quick_affordance(slot_index: int, can_press: bool, look_affordable: bool) -> void:
+func set_quick_affordance(slot_index: int, can_press: bool, look_affordable: bool, selected: bool = false) -> void:
 	if slot_index < 0 or slot_index >= _quick_can_use.size():
 		return
 	_quick_can_use[slot_index] = can_press
 	if slot_index < _quick_btns.size() and _quick_btns[slot_index] != null:
 		var b: Button = _quick_btns[slot_index]
 		b.disabled = false
-		b.modulate = Color.WHITE if look_affordable else ACTION_DIM
+		if selected:
+			b.modulate = Color(1.0, 0.95, 0.82, 1.0)
+		else:
+			b.modulate = Color.WHITE if look_affordable else ACTION_DIM
+
+
+func set_quick_aim_active(active: bool) -> void:
+	_quick_aim_active = active
+	_refresh_weapon_slot_modulate()
 
 
 func set_reload_affordance(can_press: bool, look_affordable: bool) -> void:
@@ -801,6 +810,8 @@ func set_quick_slots(slots: Array, counts: Array = [], heal_min: int = 15, heal_
 			tip.tip_item_id = id
 			tip.tip_qty = maxi(qty, 1)
 			tip.tip_extra = []
+			if ZZLos.quick_aim(id):
+				tip.tip_extra = [["Бросок", "Выберите клетку или противника"], ["Отмена", "Esc, оружие или повторное нажатие"]]
 		btn.tooltip_text = " "  # non-empty → custom tip
 	_refresh_quick_medkit_meta(heal_min, heal_max, medkit_ap)
 
@@ -1349,6 +1360,8 @@ func _refresh_weapon_slot_modulate() -> void:
 	var active_hi := Color(1.0, 0.95, 0.82, 1.0) if _active_weapon_look_ok else ACTION_DIM
 	var idle_col := ACTION_DIM if _switch_look_ok else Color(1, 1, 1, 0.28)
 	var empty_col := Color(1, 1, 1, 0.28)
+	if _quick_aim_active:
+		active_hi = idle_col
 	if reload_btn != null:
 		reload_btn.disabled = false
 		if _weapon_at(0).is_empty():

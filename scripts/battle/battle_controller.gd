@@ -47,6 +47,9 @@ var units_root: Node3D
 const BattlePlanScript := preload("res://scripts/battle/battle_plan.gd")
 const BattleNetScript := preload("res://scripts/battle/battle_net.gd")
 const BattlePlaybackScript := preload("res://scripts/battle/battle_playback.gd")
+const GrenadePreviewScript := preload("res://scripts/battle/grenade_preview.gd")
+var quick_aim_id: String = ""
+var _grenade_preview: Node3D
 var _plan = BattlePlanScript.new()
 var _net = BattleNetScript.new()
 var _playback = BattlePlaybackScript.new()
@@ -267,6 +270,23 @@ func _local_inventory_snapshot() -> Dictionary:
 	var inv: Variant = pd.get("inventory", local_inventory)
 	if typeof(inv) != TYPE_ARRAY:
 		inv = local_inventory
+	var planned: Array = []
+	var has_throw := false
+	for a in action_queue:
+		if typeof(a) == TYPE_DICTIONARY and str(a.get("type", "")) == "throw":
+			has_throw = true
+			break
+	if has_throw:
+		for s in inv:
+			if typeof(s) != TYPE_DICTIONARY:
+				continue
+			var copy: Dictionary = s.duplicate()
+			var id := str(copy.get("item_id", ""))
+			if ZZLos.quick_aim(id):
+				copy["qty"] = stack_qty(id)
+			if int(copy.get("qty", 0)) > 0:
+				planned.append(copy)
+		inv = planned
 	return {
 		"inventory": inv,
 		"equipped": _local_equipped(),
@@ -576,6 +596,7 @@ func _claim_motion_for_phase() -> void:
 
 
 func _enter_turn() -> void:
+	cancel_quick_aim()
 	phase = PHASE_TURN
 	_cancel_local_path_preview()
 	_claim_motion_for_phase()
@@ -648,6 +669,7 @@ func _preview_medkit(act: Dictionary) -> void:
 func request_reload() -> void:
 	if not can_simulate():
 		return
+	cancel_quick_aim()
 	if _active_weapon_melee() or local_mag_size <= 0 or reload_cost <= 0:
 		return
 	if local_ap < reload_cost:
@@ -671,6 +693,12 @@ func request_reload() -> void:
 
 func request_weapon_slot(slot_index: int) -> void:
 	if not can_simulate():
+		return
+	if quick_aim_id != "":
+		## Пока выбран прицельный быстрый слот, клик по оружию только возвращает стрельбу.
+		cancel_quick_aim()
+		if slot_index != local_active_weapon_idx:
+			request_switch_weapon(slot_index)
 		return
 	if slot_index < 0 or slot_index >= local_weapons.size():
 		return
@@ -982,7 +1010,7 @@ func _apply_quick_from_payload(data: Dictionary) -> void:
 		for i in range(mini(4, q.size())):
 			local_quick[i] = str(q[i])
 	var inv: Variant = data.get("inventory", [])
-	if typeof(inv) == TYPE_ARRAY and not inv.is_empty():
+	if typeof(inv) == TYPE_ARRAY and (not inv.is_empty() or (in_battle and data.has("inventory"))):
 		local_inventory = inv
 	var eq: Variant = data.get("equipped", {})
 	if typeof(eq) == TYPE_DICTIONARY and your_id != "" and players.has(your_id):
@@ -998,6 +1026,15 @@ func _apply_quick_from_payload(data: Dictionary) -> void:
 
 
 func stack_qty(item_id: String) -> int:
+	var qty := _inventory_stack_qty(item_id)
+	if in_battle and phase == PHASE_SIMULATION and item_id != "" and ZZLos.quick_aim(item_id):
+		for a in action_queue:
+			if typeof(a) == TYPE_DICTIONARY and str(a.get("type", "")) == "throw" and str(a.get("item_id", "")) == item_id:
+				qty -= 1
+	return maxi(0, qty)
+
+
+func _inventory_stack_qty(item_id: String) -> int:
 	if item_id == "":
 		return 0
 	for s in local_inventory:
@@ -1064,6 +1101,7 @@ func _evaluate_shot_at(from: Vector2i, shooter_posture: String, target_pd: Dicti
 	var self_pd: Dictionary = players.get(your_id, {})
 	return ZZLos.evaluate_shot(
 		grid.walls_dict(),
+		grid.wall_objects_dict(),
 		from.x, from.y,
 		int(target_pd.get("x", 0)), int(target_pd.get("y", 0)),
 		shooter_posture,
@@ -1616,6 +1654,10 @@ func _rewind_local_to_turn_start() -> void:
 
 
 func clear_battle_visuals() -> void:
+	cancel_quick_aim()
+	if is_inside_tree():
+		for fx in get_tree().get_nodes_in_group("grenade_fx"):
+			fx.queue_free()
 	_resolve_queue.clear()
 	_playing_events = false
 	phase = PHASE_SIMULATION
@@ -1713,9 +1755,119 @@ func _set_locked(locked: bool) -> void:
 	input_locked = locked
 	input_lock_changed.emit(locked)
 	if locked:
+		cancel_quick_aim()
 		_clear_hover_path()
 		_clear_aim_previews()
 	_refresh_reach_preview()
+
+
+func can_quick_aim(item_id: String) -> bool:
+	if not can_simulate() or item_id == "" or not local_quick.has(item_id):
+		return false
+	if not ZZLos.quick_aim(item_id):
+		return false
+	## Сейчас прицельный быстрый слот бросает гранату. Другие метательные предметы
+	## подключаются сюда тем же параметром quick_aim.
+	if str(ZZLos.item_def(item_id).get("type", "")) != "grenade":
+		return false
+	var p: Dictionary = GrenadePreviewScript.params(item_id)
+	var cost := int(p.get("use_ap", 0))
+	var me: Dictionary = players.get(your_id, {})
+	if int(me.get("level", 1)) < int(p.get("min_level", 1)):
+		return false
+	var rise := posture_cost if local_posture == "cover" else 0
+	return cost > 0 and stack_qty(item_id) > 0 and local_ap >= cost + rise
+
+
+func toggle_quick_aim(item_id: String) -> void:
+	if quick_aim_id == item_id and item_id != "":
+		cancel_quick_aim()
+		return
+	if not can_quick_aim(item_id):
+		return
+	quick_aim_id = item_id
+	_clear_hover_path()
+	_clear_aim_previews()
+	if grid != null:
+		var g := grid.hovered_cell()
+		if ZZGridView.in_bounds(g):
+			_show_quick_aim_preview(g)
+	quick_changed.emit()
+
+
+func cancel_quick_aim() -> void:
+	var was_active := quick_aim_id != ""
+	quick_aim_id = ""
+	if _grenade_preview != null and is_instance_valid(_grenade_preview):
+		_grenade_preview.clear()
+	if was_active:
+		quick_changed.emit()
+
+
+func sync_quick_aim() -> void:
+	if quick_aim_id != "" and not can_quick_aim(quick_aim_id):
+		cancel_quick_aim()
+
+
+func _show_quick_aim_preview(g: Vector2i) -> void:
+	if grid == null or quick_aim_id == "":
+		return
+	if str(ZZLos.item_def(quick_aim_id).get("type", "")) != "grenade":
+		return
+	if _grenade_preview == null or not is_instance_valid(_grenade_preview):
+		_grenade_preview = GrenadePreviewScript.new()
+		_grenade_preview.grid = grid
+		grid.add_child(_grenade_preview)
+	if not ZZGridView.in_bounds(g):
+		_grenade_preview.clear()
+		return
+	var start := grid.to_global(grid.grid_to_world(local_pos.x, local_pos.y)) + Vector3(0, 1.5, 0)
+	var me: Dictionary = players.get(your_id, {})
+	_grenade_preview.show_preview(quick_aim_id, local_pos, g, _player_stat(me, "accuracy"), start, can_quick_aim(quick_aim_id))
+
+
+func _queue_quick_aim(g: Vector2i) -> void:
+	if not ZZGridView.in_bounds(g) or not can_quick_aim(quick_aim_id):
+		return
+	if str(ZZLos.item_def(quick_aim_id).get("type", "")) != "grenade":
+		return
+	var item_id := quick_aim_id
+	var cost := int(GrenadePreviewScript.params(item_id).get("use_ap", 0))
+	if local_posture == "cover":
+		action_queue.append(ZZProtocol.posture_action("sit"))
+		local_ap -= posture_cost
+		local_posture = "sit"
+		_apply_local_posture_visual()
+	var act := ZZProtocol.throw_action(item_id, g.x, g.y, _enemy_id_at(g))
+	action_queue.append(act)
+	local_ap -= cost
+	if unit_nodes.has(your_id):
+		var uv: ZZUnitView = unit_nodes[your_id]
+		if uv != null and is_instance_valid(uv) and g != local_pos:
+			uv.face_world(grid.grid_to_world(g.x, g.y))
+	if not can_quick_aim(item_id):
+		cancel_quick_aim()
+	ap_changed.emit(local_ap)
+	quick_changed.emit()
+	_emit_history()
+	if quick_aim_id != "" and grid != null:
+		_show_quick_aim_preview(grid.hovered_cell())
+
+
+func _consume_grenade_visual(item_id: String, remaining: int) -> void:
+	var next: Array = []
+	for s in local_inventory:
+		if typeof(s) == TYPE_DICTIONARY and str(s.get("item_id", "")) == item_id:
+			if remaining > 0:
+				var copy: Dictionary = s.duplicate()
+				copy["qty"] = remaining
+				next.append(copy)
+		else:
+			next.append(s)
+	local_inventory = next
+	if players.has(your_id):
+		players[your_id]["inventory"] = next
+	quick_changed.emit()
 
 
 func _on_tile_hovered(g: Vector2i) -> void:
@@ -1729,6 +1881,11 @@ func _on_tile_hovered(g: Vector2i) -> void:
 		_clear_aim_previews(false)
 		if not _try_show_enemy_dossier(g):
 			enemy_dossier_changed.emit({})
+		return
+	if quick_aim_id != "":
+		_clear_hover_path()
+		_clear_aim_previews()
+		_show_quick_aim_preview(g)
 		return
 	if _try_show_enemy_aim(g):
 		_clear_hover_path()
@@ -1925,6 +2082,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _is_text_input_focused():
 		return
 	match event.keycode:
+		KEY_ESCAPE:
+			if quick_aim_id != "":
+				cancel_quick_aim()
+				get_viewport().set_input_as_handled()
 		KEY_SPACE:
 			_set_obstacle_clear(not _obstacle_clear_on)
 			get_viewport().set_input_as_handled()
@@ -2011,6 +2172,9 @@ func _update_path_preview(g: Vector2i) -> void:
 
 func _on_tile_clicked(g: Vector2i) -> void:
 	if not can_simulate():
+		return
+	if quick_aim_id != "":
+		_queue_quick_aim(g)
 		return
 	for pid in players.keys():
 		var pd: Dictionary = players[pid]
@@ -2223,6 +2387,9 @@ func _recompute_local_from_queue() -> void:
 	quick_changed.emit()
 	_refresh_unit_outlines()
 	_emit_history()
+	sync_quick_aim()
+	if quick_aim_id != "" and grid != null:
+		_show_quick_aim_preview(grid.hovered_cell())
 	if not action_queue.is_empty():
 		var last: Dictionary = action_queue[action_queue.size() - 1]
 		var last_t := str(last.get("type", ""))

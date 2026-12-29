@@ -424,6 +424,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_rmb_press_screen = mb.position
 				_pan_last_screen = mb.position
 			else:
+				if _rmb_armed and not _rmb_dragged and battle.quick_aim_id != "":
+					battle.cancel_quick_aim()
 				_rmb_armed = false
 				_panning = false
 				_clamp_focus()
@@ -677,8 +679,11 @@ func _on_quick_slot_pressed(slot_index: int) -> void:
 	var id := str(battle.local_quick[slot_index])
 	if id == "":
 		return
-	if str(ZZLos.item_def(id).get("type", "")) == "ammo":
+	var item_type := str(ZZLos.item_def(id).get("type", ""))
+	if item_type == "ammo":
 		battle.request_select_ammo(id)
+	elif ZZLos.quick_aim(id):
+		battle.toggle_quick_aim(id)
 
 
 func _ammo_fits_active_weapon(ammo_id: String) -> bool:
@@ -691,7 +696,9 @@ func _ammo_fits_active_weapon(ammo_id: String) -> bool:
 
 
 func _refresh_consumable_btns() -> void:
+	battle.sync_quick_aim()
 	var can_plan := battle.can_simulate()
+	var aiming := battle.quick_aim_id != ""
 	var ap_medkit := can_plan and battle.local_ap >= battle.medkit_cost
 	var ap_reload := can_plan and battle.local_ap >= battle.reload_cost
 	var ap_switch := can_plan and battle.local_ap >= battle.switch_weapon_cost
@@ -715,6 +722,10 @@ func _refresh_consumable_btns() -> void:
 		elif t == "ammo":
 			var can_sel := can_plan and _ammo_fits_active_weapon(id)
 			ui.set_quick_affordance(i, can_sel, can_sel)
+		elif ZZLos.quick_aim(id):
+			var can_aim := battle.can_quick_aim(id)
+			var selected := battle.quick_aim_id == id
+			ui.set_quick_affordance(i, can_aim or selected, can_aim, selected)
 		else:
 			ui.set_quick_affordance(i, false, true)
 	ui.set_medkit_affordance(
@@ -729,6 +740,7 @@ func _refresh_consumable_btns() -> void:
 		if typeof(aw) == TYPE_DICTIONARY:
 			melee = bool(aw.get("melee", false)) or ZZLos.is_melee_weapon(str(aw.get("id", "")))
 	var look_active := can_plan if (melee or not mag_needs) else ap_reload
+	ui.set_quick_aim_active(aiming)
 	ui.set_reload_affordance(ap_reload and mag_needs and not melee, look_active)
 	ui.set_switch_weapon_affordance(ap_switch)
 

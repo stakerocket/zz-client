@@ -1169,7 +1169,7 @@ func _refresh_locker() -> void:
 		if id == "":
 			continue
 		var t := str(entry.get("type", ""))
-		if t != "weapon" and t != "armor" and t != "medkit" and t != "ammo":
+		if t != "weapon" and t != "armor" and t != "medkit" and t != "ammo" and t != "grenade":
 			continue
 		var cell := Control.new()
 		cell.custom_minimum_size = sz
@@ -1495,6 +1495,8 @@ func can_drop_on_slot(slot_name: String, data: Dictionary) -> bool:
 			return t == "armor" and (sandbox_local or _meets_item_reqs(item_id))
 		_:
 			if _is_quick_slot(slot_name):
+				if t == "grenade" and not sandbox_local and not _meets_item_reqs(item_id):
+					return false
 				return ZZLos.can_use_quick_slot(item_id)
 			return false
 

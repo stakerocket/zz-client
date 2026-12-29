@@ -13,25 +13,6 @@
     "color": "#3a342c",
     "bind": "grid"
   },
-  "surfaces": [
-    {
-      "x": 3,
-      "y": 3,
-      "kind": "road"
-    }
-  ],
-  "spawns": [
-    {
-      "id": "p1",
-      "x": 2,
-      "y": 2
-    },
-    {
-      "id": "p2",
-      "x": 8,
-      "y": 2
-    }
-  ],
   "objects": [
     {
       "kind": "concrete_barrier",
